@@ -1,0 +1,44 @@
+name: 연결 확인 (Firebase·윈도 빌드 환경)
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ ".github/workflows/probe.yml" ]
+  workflow_dispatch:
+
+jobs:
+  firebase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Firebase 키·서버 응답 확인 (계정을 만들지 않는 읽기 확인만)
+        run: |
+          set +e
+          A=AIzaSyBFu9stwJ1X1SHqehWZX3whX0bcX7xYFVI
+          echo "== 안드로이드 키로 토큰 조회 (가짜 토큰)"
+          curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$A" -H "Content-Type: application/json" -d '{"idToken":"invalid"}'
+          echo
+          echo "== 웹 설정"
+          INIT=$(curl -sS https://baby-album-b6447.web.app/__/firebase/init.json)
+          echo "$INIT" | python3 -c 'import json,sys; d=json.load(sys.stdin); print({k:(v if k!="apiKey" else v[:12]+"…") for k,v in d.items()})'
+          W=$(echo "$INIT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["apiKey"])')
+          [ "$W" = "$A" ] && echo "웹 키 = 안드로이드 키" || echo "웹 키는 다른 키"
+          echo "== 웹 키로 토큰 조회 (Referer 없음)"
+          curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$W" -H "Content-Type: application/json" -d '{"idToken":"invalid"}'
+          echo
+          echo "== 웹 키로 토큰 조회 (Referer 있음)"
+          curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$W" -H "Referer: https://baby-album-b6447.web.app/" -H "Content-Type: application/json" -d '{"idToken":"invalid"}'
+          echo
+          echo "== 토큰 갱신 주소 확인 (가짜 갱신 토큰)"
+          curl -sS -X POST "https://securetoken.googleapis.com/v1/token?key=$A" -d "grant_type=refresh_token&refresh_token=invalid"
+          echo
+          echo "== Firestore (로그인 없이 읽기 — 막혀야 정상)"
+          curl -sS "https://firestore.googleapis.com/v1/projects/baby-album-b6447/databases/(default)/documents/featherCalendar/0000000000000000000000000000000000000000000000000000000000000000/items/probe"
+          echo
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: 빌드 도구 확인
+        shell: pwsh
+        run: |
+          dotnet --list-sdks
+          dotnet workload list
