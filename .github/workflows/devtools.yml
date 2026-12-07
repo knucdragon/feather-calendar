@@ -1,0 +1,28 @@
+name: 개발 도구 받기 (WPF 참조 묶음)
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ ".github/workflows/devtools.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refpack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: WindowsDesktop 참조 묶음 받기
+        run: |
+          mkdir out && cd out
+          curl -sSfL -o microsoft.windowsdesktop.app.ref.10.0.15.nupkg https://www.nuget.org/api/v2/package/Microsoft.WindowsDesktop.App.Ref/10.0.15
+          ls -la
+      - name: devtools 브랜치에 올림
+        run: |
+          cd out
+          git init -q -b devtools
+          git config user.name "Featherx"
+          git config user.email "featherx-bot@users.noreply.github.com"
+          git add . && git commit -qm "WPF 참조 묶음 10.0.15"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" devtools
