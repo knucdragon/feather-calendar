@@ -146,8 +146,8 @@ public static class KoreanHolidays
             }
         }
 
-        list.Sort((a, b) => a.Date.CompareTo(b.Date));
-        return list;
+        // 같은 날 공휴일은 넣은 순서대로 (안드로이드와 같은 이름 순서)
+        return list.OrderBy(h => h.Date).ToList();
     }
 }
 

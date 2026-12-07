@@ -3,7 +3,7 @@ name: 빌드·시험·설치 파일
 on:
   push:
     branches: [ main ]
-    paths-ignore: [ "README.md", "docs/**" ]
+    paths-ignore: [ "README.md", "docs/**", "android/**", ".github/workflows/android.yml" ]
   workflow_dispatch:
 
 permissions:

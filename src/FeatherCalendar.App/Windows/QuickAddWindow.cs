@@ -81,14 +81,17 @@ internal sealed class QuickAddWindow : FeatherWindow
             else if (e.Key == Key.Enter) { e.Handled = true; Commit(); }
         };
         Deactivated += (_, _) => { if (IsLoaded && !_committing) SafeClose(); };
+        Closing += (_, _) => _closing = true;
         Closed += (_, _) => { _closed = true; if (_open == this) _open = null; };
         Loaded += (_, _) => { _box.Focus(); _box.CaretIndex = _box.Text.Length; UpdatePreview(); };
     }
 
     private bool _committing;
     private bool _closed;
+    private bool _closing;
 
-    private void SafeClose() { if (!_closed) Close(); }
+    /// <summary>닫히는 중에 다시 닫으면 WPF가 오류를 내므로 한 번만</summary>
+    private void SafeClose() { if (!_closed && !_closing) Close(); }
 
     private QuickResult Parse() => _aiResult ?? QuickParser.Parse(_box.Text, _baseDate);
 

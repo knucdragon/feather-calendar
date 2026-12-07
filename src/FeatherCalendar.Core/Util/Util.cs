@@ -32,6 +32,8 @@ public static class Json
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             // 설정의 '아직 안 정한 위치'(NaN)도 저장·읽기 되게 (항목 자료에는 쓰지 않음)
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+            // 계산으로 나오는 값(표시 이름 등)은 파일·동기화 자료에 쓰지 않음
+            IgnoreReadOnlyProperties = true,
         };
         o.Converters.Add(new JsonStringEnumConverter());
         return o;
