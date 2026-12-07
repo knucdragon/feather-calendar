@@ -55,3 +55,5 @@ global using RichTextBox = System.Windows.Controls.RichTextBox;
 global using Run = System.Windows.Documents.Run;
 global using Hyperlink = System.Windows.Documents.Hyperlink;
 global using Binding = System.Windows.Data.Binding;
+global using FeatherCalendar.App.Services;
+global using FeatherCalendar.App.Ui;
