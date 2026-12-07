@@ -537,7 +537,7 @@ internal sealed class CalendarWindow : Window
         var stack = new StackPanel { Opacity = other ? 0.45 : 1 };
 
         // 머리줄: 날짜 · 마감 · 공휴일 또는 음력
-        var head = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, Fs(3)), Height = Fs(24) };
+        var head = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, Fs(3)), Height = Fs(26) };
         bool red = day?.IsHoliday == true || d.DayOfWeek == DayOfWeek.Sunday;
         var numColor = red ? _pal.Holiday : d.DayOfWeek == DayOfWeek.Saturday ? _pal.Saturday : _pal.Ink;
         FrameworkElement num;

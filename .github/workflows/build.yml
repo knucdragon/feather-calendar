@@ -3,7 +3,7 @@ name: 빌드·시험·설치 파일
 on:
   push:
     branches: [ main ]
-    paths-ignore: [ "README.md", "docs/**", "android/**", ".github/workflows/android.yml" ]
+    paths-ignore: [ "README.md", "docs/**", "android/**", ".github/workflows/android.yml", ".github/workflows/devtools.yml", "tools/**" ]
   workflow_dispatch:
 
 permissions:
@@ -69,9 +69,12 @@ jobs:
         run: |
           $out = "$PWD\smoke"
           $p = Start-Process -FilePath publish\FeatherCalendar.exe -ArgumentList "/smoke", "`"$out`"" -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "화면 점검이 3분 안에 끝나지 않음" }
+          $done = $p.WaitForExit(240000)
+          if (-not $done) { $p.Kill() }
           Get-Content "$out\smoke.log" -Encoding utf8 -ErrorAction SilentlyContinue
           Get-Content "$out\data\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue
+          if (Test-Path "$out\data\log.txt") { Copy-Item "$out\data\log.txt" "$out\app-log.txt" }
+          if (-not $done) { throw "화면 점검이 4분 안에 끝나지 않음" }
           if ($p.ExitCode -ne 0) { throw "화면 점검 실패 (코드 $($p.ExitCode))" }
 
       - name: 화면 점검 결과를 smoke 브랜치에 올림

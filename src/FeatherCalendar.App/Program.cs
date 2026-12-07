@@ -130,6 +130,28 @@ internal static class Smoke
         var log = new StringBuilder();
         int code = 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var logPath = Path.Combine(outDir, "smoke.log");
+        // 멈춤 감시: 2분 뒤에도 안 끝나면 화면 스레드가 어디에 있는지 적고 끝냄
+        var watchdog = new Thread(() =>
+        {
+            Thread.Sleep(120_000);
+            string info;
+            try
+            {
+                info = app.Dispatcher.Invoke(() =>
+                {
+                    var sb = new StringBuilder();
+                    foreach (Window w in Application.Current.Windows)
+                        sb.AppendLine($"- {w.GetType().Name} '{w.Title}' 보임={w.IsVisible} 글: {Texts(w, 300)}");
+                    sb.AppendLine("스택:\n" + Environment.StackTrace);
+                    return sb.ToString();
+                }, System.Windows.Threading.DispatcherPriority.Send, CancellationToken.None, TimeSpan.FromSeconds(15));
+            }
+            catch (Exception ex) { info = "화면 스레드 응답 없음 (계속 바쁨): " + ex.GetType().Name; }
+            try { File.AppendAllText(logPath, "\n멈춤 확인 (120초):\n" + log + "\n" + info); } catch { }
+            Environment.Exit(7);
+        }) { IsBackground = true, Name = "SmokeWatchdog" };
+        watchdog.Start();
         app.DispatcherUnhandledException += (_, e) =>
         {
             log.AppendLine("UI 오류: " + e.Exception);
@@ -144,11 +166,17 @@ internal static class Smoke
                 var host = new AppHost(dataDir);
                 Seed(host);
                 host.Settings.FirstRunDone = true;
+                log.AppendLine("시작…");
+                File.WriteAllText(logPath, log.ToString());
                 host.Start(false);
+                log.AppendLine("시작 끝 · 창 " + Application.Current.Windows.Count + "개");
+                File.WriteAllText(logPath, log.ToString());
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
                 timer.Tick += (_, _) =>
                 {
                     timer.Stop();
+                    log.AppendLine("촬영 시작");
+                    File.WriteAllText(logPath, log.ToString());
                     try { code = Shoot(host, outDir, log) ? code : 3; }
                     catch (Exception ex) { log.AppendLine("촬영 오류: " + ex); code = 4; }
                     File.WriteAllText(Path.Combine(outDir, "smoke.log"), log.ToString());
@@ -217,6 +245,7 @@ internal static class Smoke
             using var fs = File.Create(path);
             enc.Save(fs);
             log.AppendLine("그림 저장: " + Path.GetFileName(path));
+            Progress(path, log);
             return true;
         }
         catch (Exception ex)
@@ -276,6 +305,8 @@ internal static class Smoke
         host.ToggleMode();
 
         // 4) 창들
+        log.AppendLine("창 여는 중…");
+        Progress(Path.Combine(outDir, "x"), log);
         host.OpenDay(today);
         host.NewEvent(today, new TimeOnly(10, 15));
         // 반복 일정·반복 할 일 고치기 창 (반복 설명 줄 확인)
@@ -292,6 +323,8 @@ internal static class Smoke
         foreach (Window w in Application.Current.Windows)
         {
             if (w is CalendarWindow || w is NoteWindow || w.Content is not Visual vis) continue;
+            log.AppendLine("찍는 중: " + w.GetType().Name);
+            Progress(Path.Combine(outDir, "x"), log);
             if (w is SearchWindow sw && sw.Content is FrameworkElement)
             {
                 // 검색어를 넣어 결과 모양 확인
@@ -333,6 +366,26 @@ internal static class Smoke
         try { log.AppendLine($"바탕화면 아이콘 {Native.DesktopIcons.GetIconRects().Count}개 읽음"); } catch (Exception ex) { log.AppendLine("아이콘 읽기 실패: " + ex.Message); }
         log.AppendLine($"공휴일 {KoreanHolidays.NameOf(new DateOnly(2027, 2, 9))} · 항목 {host.Store.Count}개");
         return ok;
+    }
+
+    /// <summary>진행을 바로 파일에 남김 (멈췄을 때 어디까지 했는지 보이게)</summary>
+    private static void Progress(string anyPathInOut, StringBuilder log)
+    {
+        try { File.WriteAllText(Path.Combine(Path.GetDirectoryName(anyPathInOut)!, "smoke.log"), log.ToString()); } catch { }
+    }
+
+    private static string Texts(DependencyObject root, int max)
+    {
+        var sb = new StringBuilder();
+        void Walk(DependencyObject d)
+        {
+            if (sb.Length > max) return;
+            if (d is TextBlock tb && !string.IsNullOrWhiteSpace(tb.Text)) sb.Append(tb.Text).Append(" | ");
+            int n = d is Visual ? VisualTreeHelper.GetChildrenCount(d) : 0;
+            for (int i = 0; i < n; i++) Walk(VisualTreeHelper.GetChild(d, i));
+        }
+        try { Walk(root); } catch { }
+        return sb.ToString();
     }
 
     private static void DoEvents()
