@@ -96,7 +96,11 @@ internal sealed class QuickAddWindow : FeatherWindow
     {
         if (string.IsNullOrWhiteSpace(_box.Text) || _box.Text.Trim() == "할일") { _preview.Text = " "; return; }
         var r = Parse();
-        var where = r.Kind == QuickKind.Todo ? "할 일 목록" : r.Kind == QuickKind.Memo ? "날짜 칸 메모" : ((_target.SelectedItem as ComboBoxItem)?.Content as string ?? "");
+        var catName = _host.CategoryIdByName(r.Category) is string cid ? _host.Store.Get<CategoryItem>(cid)?.Name : null;
+        var where = r.Kind == QuickKind.Todo ? "할 일" + (catName != null ? " · " + catName : "")
+            : r.Kind == QuickKind.Memo ? "날짜 칸 메모"
+            : catName != null && !(U.Selected<string>(_target) ?? "").StartsWith("g:") ? "내 일정 · " + catName
+            : ((_target.SelectedItem as ComboBoxItem)?.Content as string ?? "");
         _preview.Text = $"→ '{r.Title}'  {r.Describe()}  ({where}){(_aiResult != null ? "  · AI 해석" : "")}";
         if (r.Kind == QuickKind.Event && r.Start is TimeOnly s)
         {

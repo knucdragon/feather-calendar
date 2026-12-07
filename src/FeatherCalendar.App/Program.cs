@@ -14,6 +14,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        UseKorean();
         var dataDir = Environment.GetEnvironmentVariable("FEATHER_CALENDAR_DATA")
                       ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FeatherCalendar");
         if (args.Length >= 2 && args[0] == "/smoke") return Smoke.Run(args[1]);
@@ -50,6 +51,22 @@ internal static class Program
         app.Exit += (_, _) => { host.Store.Flush(); host.Google.Flush(); };
         app.Run();
         return 0;
+    }
+
+    /// <summary>날짜 고르기 칸 등이 윈도 언어와 상관없이 한국어 형식으로 보이게</summary>
+    internal static void UseKorean()
+    {
+        try
+        {
+            var ko = System.Globalization.CultureInfo.GetCultureInfo("ko-KR");
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = ko;
+            System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = ko;
+            System.Globalization.CultureInfo.CurrentCulture = ko;
+            System.Globalization.CultureInfo.CurrentUICulture = ko;
+            FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement),
+                new FrameworkPropertyMetadata(System.Windows.Markup.XmlLanguage.GetLanguage("ko-KR")));
+        }
+        catch { }
     }
 
     private static void Send(string message)
@@ -106,6 +123,7 @@ internal static class Smoke
 {
     public static int Run(string outDir)
     {
+        Program.UseKorean();
         Directory.CreateDirectory(outDir);
         var dataDir = Path.Combine(outDir, "data");
         if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);

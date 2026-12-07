@@ -73,7 +73,7 @@ internal sealed class SettingsWindow : FeatherWindow
     private void Render(string key)
     {
         _current = key;
-        var p = new StackPanel { MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
+        var p = new StackPanel { MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Left };
         switch (key)
         {
             case "view": PageView(p); break;

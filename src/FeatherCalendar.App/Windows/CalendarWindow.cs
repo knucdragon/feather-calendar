@@ -681,13 +681,15 @@ internal sealed class CalendarWindow : Window
         var stack = new StackPanel();
         // 머리줄
         var head = new DockPanel { Margin = new Thickness(2, 0, 0, 6), Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
-        var title = new TextBlock { Text = $"{_month.Year}. {_month.Month}", FontFamily = Theme.Title, FontSize = Fs(20), FontWeight = FontWeights.ExtraBold, Foreground = Theme.Brush(Theme.Ink), VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { FontFamily = Theme.Title, FontSize = Fs(20), FontWeight = FontWeights.ExtraBold, Foreground = Theme.Brush(Theme.Ink), VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = "오늘로" };
+        title.Inlines.Add(new Run($"{_month.Month}월"));
+        title.Inlines.Add(new Run($" {_month.Year}") { FontSize = Fs(12), Foreground = Theme.Brush(Theme.Sub), FontFamily = Theme.Body, FontWeight = FontWeights.Medium });
+        title.MouseLeftButtonUp += (_, e) => { e.Handled = true; GoToday(); };
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         var darkKeep = _darkText;
         _darkText = true;
         tools.Children.Add(HeadBtn("◀", () => Shift(-1), "지난달"));
         tools.Children.Add(HeadBtn("▶", () => Shift(1), "다음 달"));
-        tools.Children.Add(HeadBtn("오늘", GoToday, "오늘로"));
         tools.Children.Add(SyncBadge());
         tools.Children.Add(HeadBtn("🔍", () => _host.OpenSearch(), "검색"));
         tools.Children.Add(HeadBtn("⇱", () => _host.ToggleMode(), "큰 달력으로"));
