@@ -415,6 +415,7 @@ internal sealed class AppHost
         Tip(Emo.Search, $"{h.Search} — 검색", "초성만 써도 돼요: ㅈㄱㅂㄱ → 주간보고");
         Tip(Emo.Memo, $"{h.NewNote} — 새 메모지", "바탕화면에 붙는 메모지 · 체크 상자·형광펜 가능");
         Tip(Emo.Desktop, $"{h.ToggleMode} — 큰 달력 ↔ 작은 위젯", "");
+        Tip(Emo.Floppy, "쓰는 중인 내용은 자동으로 보관", "저장하기 전에 꺼져도 다음에 켜면 쓰던 그대로 이어 써요 · 메모·메모지는 쓰는 대로 저장");
         Ask.Show(null, Emo.Bulb, "깃털 캘린더 쓰는 법", null, list);
     }
 

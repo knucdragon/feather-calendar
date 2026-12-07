@@ -345,7 +345,6 @@ internal static class Smoke
         host.OpenSettings("view");
         host.OpenSearch();
         host.OpenHistory(0);
-        host.OpenQuickAdd();
         host.Toast("일정을 넣었어요", "투자심의위원회\n12월 15일(화) 오후 3시~5시", null, new[] { new ToastWindow.ToastAction("열기", () => { }), new ToastWindow.ToastAction("5분 뒤 다시", () => { }) });
         // 작성 중 자동 저장: 저장하지 못하고 꺼졌던 일정이 이어 쓰기로 되살아나는지
         var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -362,6 +361,7 @@ internal static class Smoke
         var restorable = host.Drafts.Unfinished().Count;
         host.OpenDraft(host.Drafts.Get("event:new:smoke")!);
         log.AppendLine($"임시 보관 이어 쓰기: {restorable}개");
+        host.OpenQuickAdd(); // 빠른 입력은 다른 창이 앞에 오면 닫히므로 마지막에
         int n = 4;
         foreach (Window w in Application.Current.Windows)
         {
