@@ -86,7 +86,7 @@ internal sealed class AppHost
                 }
             }
             if (ticks % 60 == 0) EnsureGoogleRange(null, TimeSpan.FromMinutes(4));
-            if (ticks % 720 == 0) Calendar?.Place(); // 1시간마다 바탕화면 그림·아이콘 다시 확인
+            if (ticks % 720 == 0) Calendar?.Place(true); // 1시간마다 바탕화면 그림·아이콘 다시 확인 (인사말도 바뀜)
         };
         SystemEvents.PowerModeChanged += (_, e) =>
         {
@@ -180,7 +180,7 @@ internal sealed class AppHost
     /// <summary>설정이 바뀐 뒤 화면에 반영</summary>
     public void ApplySettings()
     {
-        Calendar?.Place();
+        Calendar?.Place(true);
         Notes.Sync();
         _tray?.Rebuild();
         RefreshAll();

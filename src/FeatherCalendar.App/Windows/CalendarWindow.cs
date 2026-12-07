@@ -56,7 +56,24 @@ internal sealed class CalendarWindow : Window
             if (Math.Abs(e.NewSize.Width - _renderedSize.Width) < 1 && Math.Abs(e.NewSize.Height - _renderedSize.Height) < 1) return;
             Render();
         };
-        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Place));
+        DpiChanged += (_, e) =>
+        {
+            DpiChangedCount++;
+            // 배율이 정말 바뀌었을 때만 (같은 배율로 오는 알림에 자리를 다시 잡으면 끝없이 돌 수 있음)
+            if (Math.Abs(e.OldDpi.DpiScaleX - e.NewDpi.DpiScaleX) < 0.001 && Math.Abs(e.OldDpi.DpiScaleY - e.NewDpi.DpiScaleY) < 0.001) return;
+            SchedulePlace();
+        };
+    }
+
+    public static int DpiChangedCount, DisplayChangeCount, PlaceCount;
+    private bool _placeQueued;
+
+    /// <summary>자리 잡기를 한 번으로 모아서 (알림이 몰려와도 한 번만)</summary>
+    private void SchedulePlace()
+    {
+        if (_placeQueued) return;
+        _placeQueued = true;
+        Dispatcher.BeginInvoke(new Action(() => { _placeQueued = false; Place(); }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     public WidgetMode Mode => _host.Settings.Mode;
@@ -69,7 +86,10 @@ internal sealed class CalendarWindow : Window
         if (msg == Win32.WM_SETTINGCHANGE && wParam.ToInt32() == 0x14)
             Dispatcher.BeginInvoke(new Action(() => { UpdateTheme(); Render(); }));
         else if (msg == Win32.WM_DISPLAYCHANGE)
-            Dispatcher.BeginInvoke(new Action(Place));
+        {
+            DisplayChangeCount++;
+            SchedulePlace();
+        }
         return IntPtr.Zero;
     }
 
@@ -81,10 +101,18 @@ internal sealed class CalendarWindow : Window
         return WinForms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == name) ?? WinForms.Screen.PrimaryScreen ?? WinForms.Screen.AllScreens[0];
     }
 
-    /// <summary>모니터·아이콘·여백을 보고 창 자리를 정함</summary>
-    public void Place()
+    private Win32.RECT _placedRect;
+    private bool _rendered;
+
+    /// <summary>모니터·아이콘·여백을 보고 창 자리를 정함. 자리·색이 그대로면 다시 그리지 않음 (force면 늘 다시 그림)</summary>
+    public void Place() => Place(false);
+
+    public void Place(bool force)
     {
+        PlaceCount++;
         _placing = true;
+        var oldPal = _pal;
+        bool moved = false;
         try
         {
             var scr = TargetScreen();
@@ -111,18 +139,28 @@ internal sealed class CalendarWindow : Window
                 }
                 int width = (int)((right - left) * Math.Clamp(s.BigWidthRatio, 0.4, 1.0));
                 left = right - width;
-                DesktopPinner.PlacePhysical(this, left, top, width, Math.Max(200, bottom - top));
+                var target = new Win32.RECT { Left = left, Top = top, Right = left + width, Bottom = top + Math.Max(200, bottom - top) };
+                var hwnd = new WindowInteropHelper(this).Handle;
+                bool same = hwnd != IntPtr.Zero && Win32.GetWindowRect(hwnd, out var cur)
+                    && cur.Left == target.Left && cur.Top == target.Top && cur.Right == target.Right && cur.Bottom == target.Bottom;
+                if (!same)
+                {
+                    DesktopPinner.PlacePhysical(this, target.Left, target.Top, target.Right - target.Left, target.Bottom - target.Top);
+                    moved = true;
+                }
+                moved |= target.Left != _placedRect.Left || target.Top != _placedRect.Top || target.Right != _placedRect.Right || target.Bottom != _placedRect.Bottom;
+                _placedRect = target;
             }
             else
             {
                 double w = Math.Clamp(s.MiniWidth, 280, 520);
-                Width = w;
-                SizeToContent = SizeToContent.Height;
                 double waL = wa.Left / scale, waT = wa.Top / scale, waR = wa.Right / scale;
                 double x = double.IsNaN(s.MiniX) ? waR - w - 24 : waL + s.MiniX;
                 double y = double.IsNaN(s.MiniY) ? waT + 24 : waT + s.MiniY;
-                Left = x;
-                Top = y;
+                if (Math.Abs(Width - w) > 0.5 || double.IsNaN(Width)) { Width = w; moved = true; }
+                if (SizeToContent != SizeToContent.Height) SizeToContent = SizeToContent.Height;
+                if (Math.Abs(Left - x) > 0.5 || double.IsNaN(Left)) { Left = x; moved = true; }
+                if (Math.Abs(Top - y) > 0.5 || double.IsNaN(Top)) { Top = y; moved = true; }
             }
             UpdateTheme();
         }
@@ -134,7 +172,7 @@ internal sealed class CalendarWindow : Window
         {
             _placing = false;
         }
-        Render();
+        if (force || moved || !_rendered || !ReferenceEquals(oldPal, _pal)) Render();
     }
 
     /// <summary>밝은 종이 / 어두운 종이 고르기 — 자동이면 달력 뒤 바탕화면 밝기를 봄</summary>
@@ -246,6 +284,7 @@ internal sealed class CalendarWindow : Window
                 foreach (var kv in _host.View.Build(today, today, today)) _days[kv.Key] = kv.Value;
             _root.Child = Mode == WidgetMode.Big ? BuildBig(today) : BuildMini(today);
             _renderedSize = new Size(ActualWidth, ActualHeight);
+            _rendered = true;
         }
         catch (Exception ex)
         {

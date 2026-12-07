@@ -149,7 +149,7 @@ internal static class Smoke
                 info = app.Dispatcher.Invoke(() =>
                 {
                     var sb = new StringBuilder();
-                    sb.AppendLine($"달력 그리기 {CalendarWindow.RenderCount}번 · 달력 창 크기 알림 {CalendarWindow.SizeChangedCount}번");
+                    sb.AppendLine($"달력 그리기 {CalendarWindow.RenderCount}번 · 자리 잡기 {CalendarWindow.PlaceCount}번 · 크기 알림 {CalendarWindow.SizeChangedCount}번 · 배율 알림 {CalendarWindow.DpiChangedCount}번 · 화면 바뀜 알림 {CalendarWindow.DisplayChangeCount}번");
                     var c0 = Application.Current.Windows.OfType<CalendarWindow>().FirstOrDefault();
                     if (c0 != null) sb.AppendLine($"달력 창 크기 {c0.ActualWidth}×{c0.ActualHeight} · Width={c0.Width} Height={c0.Height} · SizeToContent={c0.SizeToContent}");
                     sb.AppendLine("마지막으로 그리게 한 곳:\n" + CalendarWindow.LastRenderCaller);
@@ -380,6 +380,7 @@ internal static class Smoke
         // 7) 아이콘 위치·바탕화면 밝기 읽기 (실패해도 계속)
         try { log.AppendLine($"바탕화면 아이콘 {Native.DesktopIcons.GetIconRects().Count}개 읽음"); } catch (Exception ex) { log.AppendLine("아이콘 읽기 실패: " + ex.Message); }
         log.AppendLine($"공휴일 {KoreanHolidays.NameOf(new DateOnly(2027, 2, 9))} · 항목 {host.Store.Count}개");
+        log.AppendLine($"달력 그리기 {CalendarWindow.RenderCount}번 · 자리 잡기 {CalendarWindow.PlaceCount}번 · 배율 알림 {CalendarWindow.DpiChangedCount}번 · 화면 바뀜 알림 {CalendarWindow.DisplayChangeCount}번");
         return ok;
     }
 
