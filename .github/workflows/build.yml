@@ -31,7 +31,9 @@ jobs:
         id: ver
         shell: pwsh
         run: |
-          $v = "0.1.$($env:GITHUB_RUN_NUMBER)"
+          # 0.2: 새 디자인 (빌드 18번부터 0.2.0)
+          $n = [int]$env:GITHUB_RUN_NUMBER
+          $v = if ($n -ge 18) { "0.2.$($n - 18)" } else { "0.1.$n" }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: 핵심 기능 자동 시험 (공휴일·음력·반복·저장소·동기화·빠른 입력·검색)
@@ -107,7 +109,8 @@ jobs:
           name: FeatherCalendar-${{ steps.ver.outputs.version }}
           path: dist/*.msi
 
-      - name: 릴리스로 올리기
+      - name: 릴리스로 올리기 (화면 점검을 통과한 것만)
+        if: steps.smoke.outcome == 'success'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
