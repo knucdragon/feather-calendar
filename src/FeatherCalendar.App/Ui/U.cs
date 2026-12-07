@@ -368,12 +368,23 @@ internal static class U
             VerticalAlignment = VerticalAlignment.Center, Cursor = onClick != null ? Cursors.Hand : null, ToolTip = onClick != null ? (done ? "완료 취소" : "완료") : null,
         };
         if (done)
+        {
+            // 늘이기(Stretch) 없이 크기에 맞춘 좌표로 그림 — 늘이기와 픽셀 맞춤이 겹치면 배치가 끝없이 반복될 수 있음
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                ctx.BeginFigure(new Point(size * 0.28, size * 0.52), false, false);
+                ctx.LineTo(new Point(size * 0.44, size * 0.68), true, true);
+                ctx.LineTo(new Point(size * 0.73, size * 0.35), true, true);
+            }
+            g.Freeze();
             b.Child = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse("M0,3 L2.6,5.6 L7.4,0.6"), Stroke = Brushes.White, StrokeThickness = Math.Max(1.5, size / 8),
+                Data = g, Stroke = Brushes.White, StrokeThickness = Math.Max(1.5, size / 8), Width = size, Height = size,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
-                Stretch = Stretch.Uniform, Margin = new Thickness(size * 0.26), VerticalAlignment = VerticalAlignment.Center,
+                Stretch = Stretch.None, IsHitTestVisible = false,
             };
+        }
         if (onClick != null) b.MouseLeftButtonUp += (_, e) => { e.Handled = true; Run(onClick); };
         return b;
     }

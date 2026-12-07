@@ -131,6 +131,14 @@ internal static class Smoke
         int code = 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var logPath = Path.Combine(outDir, "smoke.log");
+        // 배치가 끝없이 도는지 보려고: 크기가 바뀐 화면 조각 종류를 셈
+        var sizeCounts = new Dictionary<string, int>();
+        int layoutPasses = 0;
+        EventManager.RegisterClassHandler(typeof(FrameworkElement), FrameworkElement.SizeChangedEvent, new SizeChangedEventHandler((sender, _) =>
+        {
+            var key = sender.GetType().Name + (sender is FrameworkElement f && f.Parent is FrameworkElement pa ? " ← " + pa.GetType().Name : "");
+            sizeCounts[key] = sizeCounts.TryGetValue(key, out var c) ? c + 1 : 1;
+        }), true);
         // 멈춤 감시: 2분 뒤에도 안 끝나면 화면 스레드가 어디에 있는지 적고 끝냄
         var watchdog = new Thread(() =>
         {
@@ -141,6 +149,8 @@ internal static class Smoke
                 info = app.Dispatcher.Invoke(() =>
                 {
                     var sb = new StringBuilder();
+                    sb.AppendLine($"배치 횟수 {layoutPasses} · 크기 바뀐 조각(많은 순):");
+                    foreach (var kv in sizeCounts.OrderByDescending(k => k.Value).Take(12)) sb.AppendLine($"  {kv.Value} × {kv.Key}");
                     foreach (Window w in Application.Current.Windows)
                         sb.AppendLine($"- {w.GetType().Name} '{w.Title}' 보임={w.IsVisible} 글: {Texts(w, 300)}");
                     sb.AppendLine("스택:\n" + Environment.StackTrace);
@@ -170,6 +180,7 @@ internal static class Smoke
                 File.WriteAllText(logPath, log.ToString());
                 host.Start(false);
                 log.AppendLine("시작 끝 · 창 " + Application.Current.Windows.Count + "개");
+                foreach (Window w in Application.Current.Windows) w.LayoutUpdated += (_, _) => layoutPasses++;
                 File.WriteAllText(logPath, log.ToString());
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
                 timer.Tick += (_, _) =>
