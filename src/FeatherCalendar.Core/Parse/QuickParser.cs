@@ -21,16 +21,26 @@ public sealed class QuickResult
 
     public bool AllDay => Start == null;
 
-    public string Describe()
+    public string Describe() =>
+        (Kind switch { QuickKind.Todo => "할 일", QuickKind.Memo => "메모", _ => IsDeadline ? "마감" : "일정" }) + " · " + DescribeWhen()
+        + (Category != null ? " · #" + Category : "");
+
+    /// <summary>"12월 15일(화) 오후 3시~5시 · 매주 화요일"처럼 언제인지만</summary>
+    public string DescribeWhen(bool withDate = true)
     {
-        var parts = new List<string>();
-        parts.Add(Kind switch { QuickKind.Todo => "할 일", QuickKind.Memo => "메모", _ => IsDeadline ? "마감" : "일정" });
-        parts.Add(Date.ToString("M월 d일(ddd)", CultureInfo.GetCultureInfo("ko-KR")));
+        var when = withDate ? Date.ToString("M월 d일(ddd)", CultureInfo.GetCultureInfo("ko-KR")) : "";
         if (Start is TimeOnly s)
-            parts.Add(End is TimeOnly e ? $"{Fmt(s)}~{Fmt(e)}" : Fmt(s));
-        if (Recurrence != null) parts.Add(Recurrence.Describe(Date));
-        if (Category != null) parts.Add("#" + Category);
-        return string.Join(" · ", parts);
+            when += (when.Length > 0 ? " " : "") + TimeRange(s, End);
+        if (Recurrence != null) when += (when.Length > 0 ? " · " : "") + Recurrence.Describe(Date);
+        return when;
+    }
+
+    /// <summary>오전·오후가 같으면 한 번만: "오후 3시~5시", "오전 11시~오후 1시"</summary>
+    public static string TimeRange(TimeOnly s, TimeOnly? e)
+    {
+        if (e is not TimeOnly end) return Fmt(s);
+        bool samePeriod = (s.Hour < 12) == (end.Hour < 12);
+        return $"{Fmt(s)}~{(samePeriod ? Fmt(end)[3..] : Fmt(end))}";
     }
 
     private static string Fmt(TimeOnly t) =>

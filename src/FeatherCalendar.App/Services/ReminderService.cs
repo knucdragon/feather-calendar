@@ -103,11 +103,15 @@ internal sealed class ReminderService
         int carried = day.Todos.Count(t => t.CarriedDays > 0);
         var dl = _host.View.UpcomingDeadlines(today, 7).Where(d => d.DaysLeft >= 0).ToList();
         if (events + todos + carried + dl.Count == 0) return;
+        // 한 줄에 하나씩 (긴 줄이 낱말 가운데서 끊기지 않게)
         var parts = new List<string>();
         if (events > 0) parts.Add($"일정 {events}개");
         if (todos > 0) parts.Add($"할 일 {todos}개");
         if (carried > 0) parts.Add($"밀린 할 일 {carried}개");
-        if (dl.Count > 0) parts.Add($"이번 주 마감 {dl.Count}개 (가장 가까운 것: {dl[0].Label} {dl[0].Title})");
-        ToastWindow.Show(now.Hour < 12 ? "좋은 아침이에요" : "오늘 요약", string.Join(" · ", parts), () => _host.OpenDay(today), null, 20, false, now.Hour < 12 ? Emo.Sun : Emo.MascotHappy);
+        var lines = new List<string>();
+        if (parts.Count > 0) lines.Add("오늘 " + string.Join(" · ", parts));
+        if (dl.Count > 0) lines.Add($"이번 주 마감 {dl.Count}개 · 가장 가까운 것 {dl[0].Label}");
+        if (dl.Count > 0) lines.Add(dl[0].Title);
+        ToastWindow.Show(now.Hour < 12 ? "좋은 아침이에요" : "오늘 요약", string.Join("\n", lines), () => _host.OpenDay(today), null, 20, false, now.Hour < 12 ? Emo.Sun : Emo.MascotHappy);
     }
 }

@@ -672,8 +672,8 @@ internal sealed class CalendarWindow : Window
                 memo.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenDay(d); };
                 lines.Add(memo);
             }
-            foreach (var e in day.Events.Where(e => e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12)));
-            foreach (var e in day.Events.Where(e => !e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12)));
+            foreach (var e in day.Events.Where(e => e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12), compact: true));
+            foreach (var e in day.Events.Where(e => !e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12), compact: true));
             foreach (var t in day.Todos) lines.Add(TodoLine(t, ink, sub, Fs(12)));
             if (lines.Count > capacity)
             {
@@ -730,15 +730,17 @@ internal sealed class CalendarWindow : Window
     }
 
     /// <summary>일정 한 줄 — 종일은 파스텔 알약, 시간 일정은 색 점 + 시각</summary>
-    private FrameworkElement EventLine(EventEntry e, DateOnly day, Brush ink, Brush sub, double size)
+    /// <param name="compact">달 칸처럼 좁은 곳 — 겹침(⚠) 그림을 빼서 제목이 보이게 (겹침은 풍선 도움말·하루 보기에)</param>
+    private FrameworkElement EventLine(EventEntry e, DateOnly day, Brush ink, Brush sub, double size, bool compact = false)
     {
+        bool warn = e.Overlaps && !compact;
         var text = new TextBlock { FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var row = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
         FrameworkElement line;
         if (e.AllDay || e.Highlight != null)
         {
             bool hl = e.Highlight != null;
-            AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
+            AddIcons(row, size, warn ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
             if (!e.AllDay) text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
             text.Inlines.Add(new Run(e.Title) { Foreground = hl ? Theme.Brush(Theme.Ink) : ink, FontWeight = FontWeights.Medium });
             row.Children.Add(text);
@@ -755,7 +757,7 @@ internal sealed class CalendarWindow : Window
             var dot = new Ellipse { Width = Fs(7), Height = Fs(7), Fill = B(Theme.Hex(e.Color)), Margin = new Thickness(Fs(1), 0, Fs(6), 0), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(dot, Dock.Left);
             row.Children.Add(dot);
-            AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
+            AddIcons(row, size, warn ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
             text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = sub, FontSize = size * 0.92 });
             text.Inlines.Add(new Run(e.Title) { Foreground = ink });
             row.Children.Add(text);

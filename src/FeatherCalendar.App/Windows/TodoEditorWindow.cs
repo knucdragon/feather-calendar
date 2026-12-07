@@ -1,3 +1,5 @@
+using System.Globalization;
+using FeatherCalendar.App.Services;
 using FeatherCalendar.App.Ui;
 
 namespace FeatherCalendar.App.Windows;
@@ -22,6 +24,8 @@ internal sealed class TodoEditorWindow : FeatherWindow
     private readonly TextBlock _repeatInfo;
     private readonly List<Action> _chipRefresh = new();
     private readonly TextBlock _deadlineHint;
+    private readonly Border _fileCard, _noteCard;
+    private readonly DraftKeeper _keeper;
 
     public static void ShowNew(AppHost host, DateOnly? date, string? title = null, bool deadline = false) =>
         new TodoEditorWindow(host, null, date, title, deadline).ShowAndFocus();
@@ -29,7 +33,22 @@ internal sealed class TodoEditorWindow : FeatherWindow
     public static void ShowEdit(AppHost host, TodoItem item) =>
         new TodoEditorWindow(host, item, item.Date, null, false).ShowAndFocus();
 
-    private TodoEditorWindow(AppHost host, TodoItem? item, DateOnly? date, string? title, bool deadline)
+    /// <summary>지난번에 저장하지 못한 내용으로 편집 창 열기</summary>
+    public static void OpenDraft(AppHost host, Draft d)
+    {
+        if (d.Key.StartsWith("todo:new:", StringComparison.Ordinal))
+        {
+            new TodoEditorWindow(host, null, null, null, false, d).ShowAndFocus();
+            return;
+        }
+        if (host.Store.Get<TodoItem>(d.Key["todo:".Length..]) is TodoItem item) { ShowEdit(host, item); return; }
+        // 원래 할 일이 없어졌으면 새 할 일로 이어 씀
+        host.Drafts.Remove(d.Key);
+        var copy = new Draft { Key = "todo:new:" + Ids.New(), Kind = "todo", Title = d.Title, Fields = d.Fields };
+        new TodoEditorWindow(host, null, null, null, false, copy).ShowAndFocus();
+    }
+
+    private TodoEditorWindow(AppHost host, TodoItem? item, DateOnly? date, string? title, bool deadline, Draft? draft = null)
         : base(item == null ? (deadline ? "새 마감" : "새 할 일") : "할 일 고치기", 520, 680, deadline && item == null ? Emo.Alarm : Emo.Check)
     {
         _host = host;
@@ -88,9 +107,9 @@ internal sealed class TodoEditorWindow : FeatherWindow
         DockPanel.SetDock(fileBtns, Dock.Right);
         fileRow.Children.Add(fileBtns);
         fileRow.Children.Add(fileHost);
-        var fileCard = U.Card(U.V(U.Section(Emo.Clip, "파일", 13.5), fileRow, U.Hint("달력 칸에 파일을 끌어다 놓아도 할 일이 생겨요")));
+        var fileCard = _fileCard = U.Card(U.V(U.Section(Emo.Clip, "파일", 13.5), fileRow, U.Hint("달력 칸에 파일을 끌어다 놓아도 할 일이 생겨요")));
         _note = new MarkupEditor(item?.Note ?? "") { Height = 130 };
-        var noteCard = U.Card(U.V(U.Section(Emo.Memo, "메모", 13.5), _note));
+        var noteCard = _noteCard = U.Card(U.V(U.Section(Emo.Memo, "메모", 13.5), _note));
 
         var chips = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
         var more = U.T("더 넣기", 12.5, FontWeights.Medium, Theme.Brush(Theme.Sub));
@@ -125,11 +144,70 @@ internal sealed class TodoEditorWindow : FeatherWindow
         // 시각을 고르거나 쓰면 알림도 켬
         _time.SelectionChanged += (_, _) => { if (_time.IsKeyboardFocusWithin || _time.IsDropDownOpen) _hasTime.IsChecked = true; };
         _time.PreviewKeyDown += (_, _) => _hasTime.IsChecked = true;
+        // 알림을 끄면 시각 칸을 흐리게 (눌러서 고르면 알림이 켜짐)
+        _hasTime.Checked += (_, _) => UpdateTimeLook();
+        _hasTime.Unchecked += (_, _) => UpdateTimeLook();
+        UpdateTimeLook();
         UpdateDateState();
         UpdateRepeatInfo();
         Loaded += (_, _) => { _title.Focus(); _title.SelectAll(); };
         _title.KeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; Save(); } };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; Save(); } };
+
+        // ── 작성 중 자동 저장
+        var key = item != null ? "todo:" + item.Id : draft?.Key ?? "todo:new:" + Ids.New();
+        _keeper = new DraftKeeper(host, this, key, "todo", Capture, () => _title.Text.Trim(), Save);
+        draft ??= item != null ? host.Drafts.Get(key) : null;
+        _keeper.Start(recaptureOnLoad: draft == null);
+        if (draft != null)
+        {
+            Apply(draft);
+            Button? undo = null;
+            if (item != null)
+                undo = U.Btn("원래대로", () => { _keeper.Finish(); Close(); ShowEdit(host, item); }, "GhostPill", "저장하지 않은 내용을 지우고 원래 할 일로");
+            root.Children.Insert(0, U.Notice(Emo.Floppy, "저장하지 못한 내용을 불러왔어요",
+                $"{draft.SavedUtc.ToLocalTime():M월 d일 HH:mm}까지 쓰던 그대로예요. 저장을 눌러야 반영돼요", undo));
+        }
+    }
+
+    private void UpdateTimeLook() => _time.Opacity = _hasTime.IsChecked == true ? 1 : 0.55;
+
+    // ───────────── 작성 중 자동 저장 ─────────────
+
+    private Dictionary<string, string?> Capture() => new()
+    {
+        ["title"] = _title.Text,
+        ["cat"] = U.Val<string>(_category),
+        ["hasDate"] = _hasDate.IsChecked == true ? "1" : "0",
+        ["date"] = _date.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        ["hasTime"] = _hasTime.IsChecked == true ? "1" : "0",
+        ["time"] = _time.Text,
+        ["repeat"] = U.Selected<string>(_repeat),
+        ["carry"] = _carry.IsChecked == true ? "1" : "0",
+        ["deadline"] = _deadline ? "1" : "0",
+        ["file"] = _file.Text,
+        ["note"] = _note.GetMarkup(),
+    };
+
+    private void Apply(Draft d)
+    {
+        if (d["title"] is string t) _title.Text = t;
+        if (d["cat"] is string c) U.SelectValue(_category, c);
+        _hasDate.IsChecked = d["hasDate"] == "1";
+        if (DateOnly.TryParseExact(d["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) _date.Value = day;
+        if (d["time"] is string tm) _time.Text = tm;
+        _hasTime.IsChecked = d["hasTime"] == "1";
+        if (d["repeat"] is string rp) U.SelectValue(_repeat, rp);
+        _carry.IsChecked = d["carry"] == "1";
+        _deadline = d["deadline"] == "1";
+        if (d["file"] is string f) _file.Text = f;
+        if (d["note"] is string note) _note.Load(note);
+        if (_file.Text.Length > 0) _fileCard.Visibility = Visibility.Visible;
+        if (!string.IsNullOrWhiteSpace(Markup.ToPlain(_note.GetMarkup()))) _noteCard.Visibility = Visibility.Visible;
+        RefreshChips();
+        UpdateDateState();
+        UpdateRepeatInfo();
+        UpdateTimeLook();
     }
 
     private void UpdateDateState()
@@ -206,6 +284,7 @@ internal sealed class TodoEditorWindow : FeatherWindow
         var note = _note.GetMarkup();
         t.Note = string.IsNullOrWhiteSpace(note) ? null : note;
         if (_item == null && t.Order == 0) t.Order = DateTime.UtcNow.Ticks / 1e7;
+        _keeper.Finish();
         _host.Store.Save(t);
         if (t.Date is DateOnly dd) _host.Calendar?.GoTo(dd);
         Close();
@@ -214,6 +293,7 @@ internal sealed class TodoEditorWindow : FeatherWindow
     private void Delete()
     {
         if (_item == null) return;
+        _keeper.Finish();
         _host.Store.Delete(_item.Id);
         var id = _item.Id;
         _host.Toast("할 일을 휴지통으로 옮겼어요", $"'{_item.Title}' — 눌러서 되돌리기", () => _host.Store.Restore(id));

@@ -44,6 +44,7 @@ internal sealed class AppHost
         Sync = new SyncService(this);
         Reminders = new ReminderService(this);
         Notes = new NoteManager(this);
+        Drafts = new DraftStore(dataDir);
 
         _refreshTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
         _refreshTimer.Tick += (_, _) => { _refreshTimer.Stop(); RefreshAll(); };
@@ -107,6 +108,8 @@ internal sealed class AppHost
     public SyncService Sync { get; }
     public ReminderService Reminders { get; }
     public NoteManager Notes { get; }
+    /// <summary>작성 중 임시 보관함 (저장하지 않고 꺼져도 이어 쓰기)</summary>
+    public DraftStore Drafts { get; }
     public CalendarWindow? Calendar { get; private set; }
 
     /// <summary>화면에 보이는 자료가 바뀜 (UI 스레드, 몰아서 한 번)</summary>
@@ -150,6 +153,33 @@ internal sealed class AppHost
         }
         if (failed.Count > 0) Toast("단축키 일부를 등록하지 못했어요", string.Join(", ", failed) + " — 설정에서 바꿀 수 있어요", () => OpenSettings("privacy"));
         if (showToday) Calendar.GoToday();
+        OfferDrafts();
+    }
+
+    /// <summary>지난번에 저장하지 못하고 꺼진 편집 내용이 있으면 이어 쓰기를 권함</summary>
+    private void OfferDrafts()
+    {
+        var left = Drafts.Unfinished();
+        if (left.Count == 0) return;
+        var names = string.Join(", ", left.Take(3).Select(d => $"'{(string.IsNullOrWhiteSpace(d.Title) ? "제목 없음" : d.Title)}'"));
+        void Resume() { foreach (var d in Drafts.Unfinished()) OpenDraft(d); }
+        void Drop()
+        {
+            foreach (var d in Drafts.Unfinished()) Drafts.Remove(d.Key);
+            Toast("쓰던 내용을 지웠어요", "", null, null, 6, Emo.Trash);
+        }
+        Toast("저장하지 못한 내용이 있어요", $"{names}{(left.Count > 3 ? $" 외 {left.Count - 3}개" : "")} — 쓰던 그대로 이어 쓸 수 있어요",
+            Resume, new List<ToastWindow.ToastAction> { new("이어 쓰기", Resume), new("지우기", Drop) }, 120, Emo.Floppy);
+    }
+
+    public void OpenDraft(Draft d)
+    {
+        try
+        {
+            if (d.Kind == "event") EventEditorWindow.OpenDraft(this, d);
+            else if (d.Kind == "todo") TodoEditorWindow.OpenDraft(this, d);
+        }
+        catch (Exception ex) { Diagnostics.Log("draft open: " + ex); }
     }
 
     /// <summary>끝내는 중(끝내기·윈도 로그오프) — 이때 닫히는 창은 숨기기로 바꾸지 않음</summary>

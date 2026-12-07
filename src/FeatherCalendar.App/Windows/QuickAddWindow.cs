@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using FeatherCalendar.App.Services;
 using FeatherCalendar.App.Ui;
 
 namespace FeatherCalendar.App.Windows;
@@ -19,6 +20,13 @@ internal sealed class QuickAddWindow : Window
     private string? _aiNote;
     private readonly DispatcherTimer _timer;
     private readonly bool _hasAi;
+    private readonly bool _todo;
+    private readonly TextBlock _keys;
+    private readonly string _keysText;
+    private string? _restored;          // 아까 쓰다 만 글을 불러왔으면 그 글
+    private bool _committed;
+    private readonly DispatcherTimer _draftTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private const string DraftKey = "quick";
 
     public static void Open(AppHost host, DateOnly? date, bool todo)
     {
@@ -32,6 +40,7 @@ internal sealed class QuickAddWindow : Window
     {
         _host = host;
         _baseDate = baseDate;
+        _todo = todo;
         Title = "빠른 입력";
         Width = 640;
         WindowStyle = WindowStyle.None;
@@ -53,9 +62,10 @@ internal sealed class QuickAddWindow : Window
 
         var stack = new StackPanel();
         var top = new DockPanel { Margin = new Thickness(2, 0, 0, 10) };
-        var keys = new TextBlock
+        _keysText = (_hasAi ? "Ctrl+Enter AI로 해석 · " : "") + "Enter 넣기 · Esc 닫기";
+        var keys = _keys = new TextBlock
         {
-            Text = (_hasAi ? "Ctrl+Enter AI로 해석 · " : "") + "Enter 넣기 · Esc 닫기", FontSize = 11.5, Foreground = Theme.Brush(Theme.Faint), VerticalAlignment = VerticalAlignment.Center,
+            Text = _keysText, FontSize = 11.5, Foreground = Theme.Brush(Theme.Faint), VerticalAlignment = VerticalAlignment.Center,
         };
         DockPanel.SetDock(keys, Dock.Right);
         top.Children.Add(keys);
@@ -67,6 +77,15 @@ internal sealed class QuickAddWindow : Window
         (var host2, _box) = U.Input(todo ? "할일 " : "", hint);
         _box.FontSize = 18;
         _box.Padding = new Thickness(14, 11, 14, 11);
+        // 아까 쓰다가 닫힌 글이 있으면 그대로 불러옴 (전부 골라 둬서 새로 쓰면 바로 바뀜)
+        var qd = host.Drafts.Get(DraftKey);
+        if (qd != null && DateTime.UtcNow - qd.SavedUtc < TimeSpan.FromHours(12) && qd["todo"] == (todo ? "1" : "0") && !string.IsNullOrWhiteSpace(qd["text"]))
+        {
+            _restored = qd["text"]!;
+            _box.Text = _restored;
+            _keys.Text = "아까 쓰던 글이에요 · 새로 쓰면 바뀌어요";
+            _keys.Foreground = Theme.Brush(Theme.AccentDeep);
+        }
         stack.Children.Add(host2);
         stack.Children.Add(_preview);
 
@@ -100,7 +119,13 @@ internal sealed class QuickAddWindow : Window
         };
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => { _timer.Stop(); UpdatePreview(); };
-        _box.TextChanged += (_, _) => { _aiResult = null; _aiNote = null; _timer.Stop(); _timer.Start(); };
+        _box.TextChanged += (_, _) =>
+        {
+            _aiResult = null; _aiNote = null; _timer.Stop(); _timer.Start();
+            _draftTimer.Stop(); _draftTimer.Start();
+            if (_restored != null && _box.Text != _restored) { _restored = null; _keys.Text = _keysText; _keys.Foreground = Theme.Brush(Theme.Faint); }
+        };
+        _draftTimer.Tick += (_, _) => { _draftTimer.Stop(); KeepDraft(); };
         _target.SelectionChanged += (_, _) => UpdatePreview();
         _box.PreviewKeyDown += async (_, e) =>
         {
@@ -116,8 +141,30 @@ internal sealed class QuickAddWindow : Window
         };
         Deactivated += (_, _) => { if (IsLoaded && !_committing && !_target.IsDropDownOpen) SafeClose(); };
         Closing += (_, _) => _closing = true;
-        Closed += (_, _) => { _closed = true; if (_open == this) _open = null; };
-        Loaded += (_, _) => { _box.Focus(); _box.CaretIndex = _box.Text.Length; UpdatePreview(); };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _draftTimer.Stop();
+            if (_open == this) _open = null;
+            KeepDraft(); // 넣지 않고 닫혔으면 쓰던 글을 남겨 둠 (다른 곳을 눌러 닫혀도 날아가지 않게)
+        };
+        Loaded += (_, _) =>
+        {
+            _box.Focus();
+            if (_restored != null) _box.SelectAll();
+            else _box.CaretIndex = _box.Text.Length;
+            UpdatePreview();
+        };
+    }
+
+    /// <summary>쓰는 글을 임시 보관함에 (넣었거나 비었으면 지움)</summary>
+    private void KeepDraft()
+    {
+        var text = _box.Text.Trim();
+        if (_committed || text.Length == 0 || text == "할일") { _host.Drafts.Remove(DraftKey); return; }
+        var cur = _host.Drafts.Get(DraftKey);
+        if (cur != null && cur["text"] == _box.Text && cur["todo"] == (_todo ? "1" : "0")) return;
+        _host.Drafts.Put(new Draft { Key = DraftKey, Kind = "quick", Title = text, Fields = new() { ["text"] = _box.Text, ["todo"] = _todo ? "1" : "0" } });
     }
 
     private bool _committing;
@@ -129,8 +176,6 @@ internal sealed class QuickAddWindow : Window
 
     private QuickResult Parse() => _aiResult ?? QuickParser.Parse(_box.Text, _baseDate);
 
-    private static string Fmt(TimeOnly t) =>
-        (t.Hour < 12 ? "오전 " : "오후 ") + (t.Hour % 12 == 0 ? 12 : t.Hour % 12) + "시" + (t.Minute > 0 ? $" {t.Minute}분" : "");
 
     private void UpdatePreview()
     {
@@ -179,7 +224,7 @@ internal sealed class QuickAddWindow : Window
             chips.Children.Add(U.EmoChip(Emo.Spiral, rel + r.Date.ToString(r.Date.Year == today.Year ? "M월 d일 (ddd)" : "yyyy년 M월 d일 (ddd)", Theme.Ko)));
         }
         else chips.Children.Add(U.EmoChip(Emo.Spiral, "날짜 없음 · 오늘 할 일에 보여요"));
-        if (r.Start is TimeOnly s) chips.Children.Add(U.EmoChip(Emo.Clock, r.End is TimeOnly e ? $"{Fmt(s)} ~ {Fmt(e)}" : Fmt(s)));
+        if (r.Start is TimeOnly s) chips.Children.Add(U.EmoChip(Emo.Clock, QuickResult.TimeRange(s, r.End)));
         else if (r.Kind == QuickKind.Event) chips.Children.Add(U.EmoChip(Emo.Clock, "종일"));
         if (r.Recurrence != null) chips.Children.Add(U.EmoChip(Emo.Repeat, r.Recurrence.Describe(r.Date)));
         var catId = _host.CategoryIdByName(r.Category);
@@ -224,6 +269,7 @@ internal sealed class QuickAddWindow : Window
     {
         var r = Parse();
         _committing = true;
+        _committed = true; // 편집 창으로 넘김 — 편집 창이 따로 자동 저장함
         SafeClose();
         if (r.Kind == QuickKind.Todo) TodoEditorWindow.ShowNew(_host, r.DateGiven ? r.Date : _baseDate, r.Title, r.IsDeadline);
         else EventEditorWindow.ShowNew(_host, r.Date, r.Start, r.Title, r.IsDeadline);
@@ -247,7 +293,7 @@ internal sealed class QuickAddWindow : Window
                         IsDeadline = r.IsDeadline, CategoryId = catId ?? (target.StartsWith("cat:") ? target[4..] : _host.Settings.DefaultCategoryId),
                         Order = DateTime.UtcNow.Ticks / 1e7,
                     });
-                    _host.Toast("할 일을 넣었어요", $"{r.Title} · {r.Describe()}", null);
+                    _host.Toast("할 일을 넣었어요", r.Title + (r.DateGiven || r.Recurrence != null || r.Start != null ? "\n" + r.DescribeWhen(r.DateGiven || r.Recurrence != null) : ""), null);
                     break;
                 case QuickKind.Memo:
                     var existing = _host.Store.Get<DayMemoItem>(DayMemoItem.IdFor(r.Date))?.Text ?? "";
@@ -286,10 +332,12 @@ internal sealed class QuickAddWindow : Window
                     }
                     _host.Settings.QuickAddTarget = target;
                     _host.SaveSettings();
-                    _host.Toast("일정을 넣었어요", $"{r.Title} · {r.Describe()}", () => _host.OpenDay(r.Date));
+                    _host.Toast(r.IsDeadline ? "마감을 넣었어요" : "일정을 넣었어요", r.Title + "\n" + r.DescribeWhen(), () => _host.OpenDay(r.Date));
                     break;
             }
             _host.Calendar?.GoTo(r.Date);
+            _committed = true;
+            _host.Drafts.Remove(DraftKey);
         }
         catch (Exception ex)
         {

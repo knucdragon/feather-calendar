@@ -310,6 +310,40 @@ internal static class U
 
     public static T? Val<T>(ComboBox cb) => cb.SelectedItem is Opt o && o.Value is T v ? v : default;
 
+    /// <summary>값(글자로 비교)이 같은 항목을 고름 — Opt·ComboBoxItem 둘 다. 없으면 그대로 둠</summary>
+    public static bool SelectValue(ComboBox cb, string? value)
+    {
+        for (int i = 0; i < cb.Items.Count; i++)
+        {
+            var v = cb.Items[i] is Opt o ? o.Value : cb.Items[i] is ComboBoxItem it ? it.Tag : null;
+            if (v?.ToString() == value) { cb.SelectedIndex = i; return true; }
+        }
+        return false;
+    }
+
+    /// <summary>위쪽 안내 띠 (그림 + 글 + 오른쪽 단추)</summary>
+    public static Border Notice(string emoji, string title, string? sub, Button? action = null, Color? bg = null)
+    {
+        var img = Emo.Img(emoji, 22);
+        img.Margin = new Thickness(0, 0, 10, 0);
+        img.VerticalAlignment = VerticalAlignment.Center;
+        var d = new DockPanel();
+        DockPanel.SetDock(img, Dock.Left);
+        d.Children.Add(img);
+        if (action != null)
+        {
+            action.VerticalAlignment = VerticalAlignment.Center;
+            action.Margin = new Thickness(10, 0, 0, 0);
+            DockPanel.SetDock(action, Dock.Right);
+            d.Children.Add(action);
+        }
+        var text = V(T(title, 13.5, FontWeights.SemiBold));
+        if (sub != null) text.Children.Add(Sub(sub, 12));
+        text.VerticalAlignment = VerticalAlignment.Center;
+        d.Children.Add(text);
+        return new Border { Background = Theme.Brush(bg ?? Theme.FeatherSoft), CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 9, 10, 9), Margin = new Thickness(0, 0, 0, 12), Child = d };
+    }
+
     private static DataTemplate BuildOptTemplate()
     {
         var sp = new FrameworkElementFactory(typeof(StackPanel));

@@ -255,6 +255,8 @@ var q11 = QuickParser.Parse("매주 수업 준비", today);
 Check(q11.Recurrence?.Kind == RepeatKind.Weekly && q11.Title.Contains("수업"), "'수업'을 수요일로 보지 않음");
 var q12 = QuickParser.Parse("2시간 동안 공부", today);
 Check(q12.Start == null, "'2시간'을 2시로 보지 않음");
+Eq("오후 3시~5시", QuickResult.TimeRange(new TimeOnly(15, 0), new TimeOnly(17, 0)), "시간 범위: 오후 한 번만");
+Eq("오전 11시~오후 1시 30분", QuickResult.TimeRange(new TimeOnly(11, 0), new TimeOnly(13, 30)), "시간 범위: 오전~오후");
 
 // ───────────── 화면 자료 ─────────────
 Section("날짜 칸 자료(이월·겹침·마감·알림·범위)");

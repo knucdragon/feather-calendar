@@ -1,4 +1,5 @@
 using System.Globalization;
+using FeatherCalendar.App.Services;
 using FeatherCalendar.App.Ui;
 
 namespace FeatherCalendar.App.Windows;
@@ -38,6 +39,9 @@ internal sealed class EventEditorWindow : FeatherWindow
     private readonly int _initialReminderChoice;
     private readonly List<Action> _chipRefresh = new();
     private readonly TextBlock _deadlineHint;
+    private readonly Border _locCard, _hlCard, _noteCard;
+    private readonly Border? _descCard;
+    private readonly DraftKeeper _keeper;
 
     public static void ShowNew(AppHost host, DateOnly date, TimeOnly? time, string? title = null, bool deadline = false)
     {
@@ -50,7 +54,34 @@ internal sealed class EventEditorWindow : FeatherWindow
     public static void ShowGoogle(AppHost host, GoogleEvent ev) =>
         new EventEditorWindow(host, null, ev, null, ev.StartDate, null, null, false).ShowAndFocus();
 
-    private EventEditorWindow(AppHost host, EventItem? local, GoogleEvent? google, DateOnly? occurrence, DateOnly date, TimeOnly? time, string? title, bool deadline)
+    /// <summary>지난번에 저장하지 못한 내용으로 편집 창 열기</summary>
+    public static void OpenDraft(AppHost host, Draft d)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        if (d.Key.StartsWith("event:new:", StringComparison.Ordinal))
+        {
+            new EventEditorWindow(host, null, null, null, today, null, null, false, d).ShowAndFocus();
+            return;
+        }
+        if (d.Key.StartsWith("gevent:", StringComparison.Ordinal))
+        {
+            if (host.Google.Find(d.Key["gevent:".Length..]) is GoogleEvent g) { ShowGoogle(host, g); return; }
+        }
+        else if (d.Key.StartsWith("event:", StringComparison.Ordinal))
+        {
+            var rest = d.Key["event:".Length..];
+            int at = rest.LastIndexOf('@');
+            var id = at >= 0 ? rest[..at] : rest;
+            DateOnly? occ = at >= 0 && DateOnly.TryParseExact(rest[(at + 1)..], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var o) ? o : null;
+            if (host.Store.Get<EventItem>(id) is EventItem item) { ShowLocal(host, item, occ); return; }
+        }
+        // 원래 일정이 없어졌으면 새 일정으로 이어 씀
+        host.Drafts.Remove(d.Key);
+        var copy = new Draft { Key = "event:new:" + Ids.New(), Kind = "event", Title = d.Title, Fields = d.Fields };
+        new EventEditorWindow(host, null, null, null, today, null, null, false, copy).ShowAndFocus();
+    }
+
+    private EventEditorWindow(AppHost host, EventItem? local, GoogleEvent? google, DateOnly? occurrence, DateOnly date, TimeOnly? time, string? title, bool deadline, Draft? draft = null)
         : base(local != null || google != null ? "일정 고치기" : "새 일정", 540, 720, Emo.Calendar)
     {
         _host = host;
@@ -200,13 +231,13 @@ internal sealed class EventEditorWindow : FeatherWindow
 
         // ── 더 넣기: 장소 · 마감 · 형광펜 · 메모 (· 구글 설명)
         (var locHost, _location) = U.Input(local?.Location ?? google?.Location ?? "", "어디서 하나요? (예: 3층 회의실)");
-        var locCard = U.Card(U.V(U.Section(Emo.Pin, "장소", 13.5), locHost));
+        var locCard = _locCard = U.Card(U.V(U.Section(Emo.Pin, "장소", 13.5), locHost));
         _deadline = local?.IsDeadline ?? _annotation?.IsDeadline ?? deadline;
         _highlight = local?.Highlight ?? _annotation?.Highlight;
         BuildHighlightRow();
-        var hlCard = U.Card(U.V(U.Section(Emo.Crayon, "형광펜", 13.5), _hlRow, U.Hint("달력에서 이 일정이 형광펜 색으로 칠해져요")));
+        var hlCard = _hlCard = U.Card(U.V(U.Section(Emo.Crayon, "형광펜", 13.5), _hlRow, U.Hint("달력에서 이 일정이 형광펜 색으로 칠해져요")));
         _note = new MarkupEditor(local?.Note ?? _annotation?.Note ?? "") { Height = 140 };
-        var noteCard = U.Card(U.V(U.Section(Emo.Memo, "메모", 13.5), _note,
+        var noteCard = _noteCard = U.Card(U.V(U.Section(Emo.Memo, "메모", 13.5), _note,
             U.Hint(google != null || isNew ? "메모·형광펜은 깃털 캘린더에만 저장되고 구글에는 올라가지 않아요" : "글자를 고르고 색을 누르면 형광펜이 칠해져요")));
         Border? descCard = null;
         if (google != null || (isNew && host.Google.HasAccounts))
@@ -214,6 +245,7 @@ internal sealed class EventEditorWindow : FeatherWindow
             _description = new TextBox { Text = google?.Description ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top };
             descCard = U.Card(U.V(U.Section(Emo.Speech, "구글 설명", 13.5), _description, U.Hint("구글 캘린더에 함께 저장되는 설명이에요")));
         }
+        _descCard = descCard;
 
         bool locOn = !string.IsNullOrWhiteSpace(_location.Text), hlOn = _highlight != null, noteOn = !string.IsNullOrWhiteSpace(Markup.ToPlain(_note.GetMarkup()));
         bool descOn = !string.IsNullOrWhiteSpace(_description?.Text);
@@ -303,6 +335,86 @@ internal sealed class EventEditorWindow : FeatherWindow
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; Save(); }
         };
         _lastStart = ParseTime(_startTime.Text) ?? new TimeOnly(9, 0);
+
+        // ── 작성 중 자동 저장: 쓰는 동안 임시 보관, 저장 안 하고 닫으면 물어봄, 꺼져도 다음에 이어 쓰기
+        var key = local != null ? $"event:{local.Id}@{(_occurrence ?? DateOnly.FromDateTime(local.Start)):yyyyMMdd}"
+            : google != null ? "gevent:" + google.Key
+            : draft?.Key ?? "event:new:" + Ids.New();
+        _keeper = new DraftKeeper(host, this, key, "event", Capture, () => _title.Text.Trim(), Save);
+        draft ??= isNew ? null : host.Drafts.Get(key);
+        _keeper.Start(recaptureOnLoad: draft == null);
+        if (draft != null)
+        {
+            Apply(draft);
+            Button? undo = null;
+            if (!isNew)
+            {
+                undo = U.Btn("원래대로", () =>
+                {
+                    _keeper.Finish();
+                    Close();
+                    if (local != null) ShowLocal(host, local, occurrence);
+                    else if (google != null) ShowGoogle(host, google);
+                }, "GhostPill", "저장하지 않은 내용을 지우고 원래 일정으로");
+            }
+            root.Children.Insert(0, U.Notice(Emo.Floppy, "저장하지 못한 내용을 불러왔어요",
+                $"{draft.SavedUtc.ToLocalTime():M월 d일 HH:mm}까지 쓰던 그대로예요. 저장을 눌러야 반영돼요", undo));
+        }
+    }
+
+    // ───────────── 작성 중 자동 저장 ─────────────
+
+    private Dictionary<string, string?> Capture() => new()
+    {
+        ["title"] = _title.Text,
+        ["target"] = U.Val<string>(_target),
+        ["allDay"] = _allDay.IsChecked == true ? "1" : "0",
+        ["sd"] = _startDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        ["st"] = _startTime.Text,
+        ["ed"] = _endDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        ["et"] = _endTime.Text,
+        ["repeat"] = U.Selected<string>(_repeat),
+        ["hasUntil"] = _hasUntil.IsChecked == true ? "1" : "0",
+        ["until"] = _until.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        ["reminder"] = U.Selected<int>(_reminder).ToString(CultureInfo.InvariantCulture),
+        ["location"] = _location.Text,
+        ["desc"] = _description?.Text,
+        ["deadline"] = _deadline ? "1" : "0",
+        ["highlight"] = _highlight,
+        ["note"] = _note.GetMarkup(),
+    };
+
+    private void Apply(Draft d)
+    {
+        static DateOnly? Day(string? s) => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v) ? v : null;
+        if (d["title"] is string t) _title.Text = t;
+        if (_target.IsEnabled && d["target"] is string tg) U.SelectValue(_target, tg);
+        _allDay.IsChecked = d["allDay"] == "1";
+        if (Day(d["sd"]) is DateOnly sd) _startDate.Value = sd;
+        if (Day(d["ed"]) is DateOnly ed) _endDate.Value = ed;
+        if (d["st"] is string st) _startTime.Text = st;
+        if (d["et"] is string et) _endTime.Text = et;
+        if (_repeat.IsEnabled && d["repeat"] is string rp) U.SelectValue(_repeat, rp);
+        _hasUntil.IsChecked = d["hasUntil"] == "1";
+        if (Day(d["until"]) is DateOnly u) _until.Value = u;
+        if (d["reminder"] is string rm) U.SelectValue(_reminder, rm);
+        if (d["location"] is string loc) _location.Text = loc;
+        if (_description != null && d["desc"] is string desc) _description.Text = desc;
+        _deadline = d["deadline"] == "1";
+        _highlight = d["highlight"];
+        BuildHighlightRow();
+        if (d["note"] is string note) _note.Load(note);
+        // 내용이 있는 칸은 펼쳐서 보여 줌
+        if (!string.IsNullOrWhiteSpace(_location.Text)) _locCard.Visibility = Visibility.Visible;
+        if (_highlight != null) _hlCard.Visibility = Visibility.Visible;
+        if (!string.IsNullOrWhiteSpace(Markup.ToPlain(_note.GetMarkup()))) _noteCard.Visibility = Visibility.Visible;
+        bool toGoogle = _google != null || (U.Val<string>(_target) ?? "").StartsWith("g:");
+        if (_descCard != null && toGoogle && !string.IsNullOrWhiteSpace(_description?.Text)) _descCard.Visibility = Visibility.Visible;
+        _lastStartDate = _startDate.Value;
+        _lastStart = ParseTime(_startTime.Text) ?? _lastStart;
+        RefreshChips();
+        UpdateRepeatInfo();
+        UpdateTimeEnabled();
     }
 
     private DateOnly _lastStartDate;
@@ -570,6 +682,7 @@ internal sealed class EventEditorWindow : FeatherWindow
 
     private void Done(DateTime start)
     {
+        _keeper.Finish();
         _host.Calendar?.GoTo(DateOnly.FromDateTime(start));
         Close();
     }
@@ -649,6 +762,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         {
             if (!_google.CanEdit) { Ask.Info(this, "지울 수 없어요", "읽기만 할 수 있는 달력이에요", Emo.Lock); return; }
             if (!Ask.Confirm(this, Emo.Trash, $"'{_google.Summary}' 일정을 지울까요?", "구글 캘린더에서 지워져요. 구글 휴지통에서 30일 안에 되살릴 수 있어요.", "지우기", true)) return;
+            _keeper.Finish();
             try { await _host.Google.DeleteAsync(_google, CancellationToken.None); }
             catch (Exception ex) { Diagnostics.Log("google delete: " + ex.Message); }
             var an = _host.Store.Get<AnnotationItem>(AnnotationItem.IdFor(_google.Key));
@@ -669,10 +783,12 @@ internal sealed class EventEditorWindow : FeatherWindow
                 series.Recurrence.Exceptions ??= new();
                 series.Recurrence.Exceptions.Add(_occurrence.Value);
                 _host.Store.Save(series);
+                _keeper.Finish();
                 Close();
                 return;
             }
         }
+        _keeper.Finish();
         _host.Store.Delete(_local.Id);
         var id = _local.Id;
         _host.Toast("일정을 휴지통으로 옮겼어요", $"'{_local.Title}' — 눌러서 되돌리기", () => _host.Store.Restore(id));

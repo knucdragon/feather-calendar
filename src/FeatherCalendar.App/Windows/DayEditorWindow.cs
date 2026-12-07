@@ -47,7 +47,7 @@ internal sealed class DayEditorWindow : FeatherWindow
 
         // 할 일
         var tdHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-        var addTd = U.Btn("자세히 추가", () => _host.NewTodo(_date), "GhostPill");
+        var addTd = U.Btn("＋ 자세히", () => _host.NewTodo(_date), "SoftPill", "날짜·알림·반복을 정해서 할 일 넣기");
         addTd.Padding = new Thickness(10, 4, 10, 4);
         DockPanel.SetDock(addTd, Dock.Right);
         tdHead.Children.Add(addTd);

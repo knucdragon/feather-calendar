@@ -40,7 +40,12 @@ internal static class Program
             Diagnostics.Log("UI 오류: " + e.Exception);
             e.Handled = true;
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Diagnostics.Log("치명적 오류: " + e.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Diagnostics.Log("치명적 오류: " + e.ExceptionObject);
+            // 꺼지기 직전에 미뤄 둔 저장을 마저 함 (쓰던 편집 내용은 임시 보관함에 이미 있음)
+            try { host.Store.Flush(); host.Google.Flush(); } catch { }
+        };
         TaskScheduler.UnobservedTaskException += (_, e) => { Diagnostics.Log("작업 오류: " + e.Exception.Message); e.SetObserved(); };
         app.Startup += (_, _) =>
         {
@@ -341,7 +346,22 @@ internal static class Smoke
         host.OpenSearch();
         host.OpenHistory(0);
         host.OpenQuickAdd();
-        host.Toast("일정을 넣었어요", "투자심의위원회 · 일정 · 12월 15일(화) · 오후 3시~오후 5시", null, new[] { new ToastWindow.ToastAction("열기", () => { }), new ToastWindow.ToastAction("5분 뒤 다시", () => { }) });
+        host.Toast("일정을 넣었어요", "투자심의위원회\n12월 15일(화) 오후 3시~5시", null, new[] { new ToastWindow.ToastAction("열기", () => { }), new ToastWindow.ToastAction("5분 뒤 다시", () => { }) });
+        // 작성 중 자동 저장: 저장하지 못하고 꺼졌던 일정이 이어 쓰기로 되살아나는지
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        host.Drafts.Put(new Services.Draft
+        {
+            Key = "event:new:smoke", Kind = "event", Title = "자동 저장 확인",
+            Fields = new()
+            {
+                ["title"] = "자동 저장 확인", ["allDay"] = "0", ["sd"] = today.AddDays(1).ToString("yyyy-MM-dd", inv), ["st"] = "14:00",
+                ["ed"] = today.AddDays(1).ToString("yyyy-MM-dd", inv), ["et"] = "15:30", ["repeat"] = "none", ["reminder"] = "10",
+                ["location"] = "3층 회의실", ["deadline"] = "0", ["note"] = "쓰던 메모 {h:yellow}그대로{/h}",
+            },
+        });
+        var restorable = host.Drafts.Unfinished().Count;
+        host.OpenDraft(host.Drafts.Get("event:new:smoke")!);
+        log.AppendLine($"임시 보관 이어 쓰기: {restorable}개");
         int n = 4;
         foreach (Window w in Application.Current.Windows)
         {

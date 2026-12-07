@@ -58,10 +58,11 @@ internal static class Theme
         bool hasPretendard = File.Exists(Path.Combine(fontsDir, "Pretendard-Regular.otf"));
         bool hasPaperlogy = File.Exists(Path.Combine(fontsDir, "Paperlogy-8ExtraBold.ttf"));
         Body = hasPretendard
-            ? new FontFamily(baseUri, "./#Pretendard, Segoe UI Emoji, Malgun Gothic")
-            : new FontFamily("Pretendard, Segoe UI Emoji, Malgun Gothic");
+            ? new FontFamily(baseUri, "./#Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
+            : new FontFamily("Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic");
+        // ☐·☑ 같은 기호가 그림 글꼴(검은 네모)로 섞여 나오지 않게 기호 글꼴을 먼저 씀
         Title = hasPaperlogy
-            ? new FontFamily(baseUri, "./#Paperlogy, ./#Pretendard, Segoe UI Emoji, Malgun Gothic")
+            ? new FontFamily(baseUri, "./#Paperlogy, ./#Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
             : Body;
 
         var app = Application.Current;
