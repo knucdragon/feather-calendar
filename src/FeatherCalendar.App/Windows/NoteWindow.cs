@@ -63,12 +63,12 @@ internal sealed class NoteWindow : Window
 
         // 머리줄 (끌어서 옮기기)
         var head = new DockPanel { Background = Brushes.Transparent, Height = 26, Cursor = Cursors.SizeAll };
-        var menuBtn = U.Icon("⋯", ShowMenu, "메모지 메뉴", 14);
-        var addBtn = U.Icon("＋", () => _host.Notes.NewNote(), "새 메모지", 14);
-        var hideBtn = U.Icon("–", HideNote, "숨기기 (트레이 메뉴 '메모지 모두 보이기'로 다시 보임)", 14);
-        foreach (var b in new[] { hideBtn, menuBtn, addBtn }) { DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); }
-        foreach (var b in new[] { hideBtn, menuBtn, addBtn })
-            if (b.Content is TextBlock tb) tb.Foreground = dark ? Brushes.White : Theme.Brush(Theme.Sub);
+        var headFg = dark ? Theme.Brush(Colors.White, 0.8) : Theme.Brush(Theme.Ink, 0.55);
+        Button? menuBtn = null;
+        menuBtn = U.GlyphBtn("⋯", () => ShowMenu(menuBtn!), "메모지 메뉴 (색·접기·이력·지우기)", 24, 14, headFg);
+        var addBtn = U.GlyphBtn("+", () => _host.Notes.NewNote(), "새 메모지", 24, 16, headFg);
+        var hideBtn = U.GlyphBtn("–", HideNote, "숨기기 (알림 영역 메뉴 '메모지 모두 보이기'로 다시 보임)", 24, 14, headFg);
+        foreach (var b in new[] { hideBtn, menuBtn, addBtn }) { b.Margin = new Thickness(0); DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); }
         head.Children.Add(new TextBlock());
         head.MouseLeftButtonDown += (_, e) =>
         {
@@ -90,7 +90,11 @@ internal sealed class NoteWindow : Window
         dock.Children.Add(_editor);
 
         _privacyCover = new Grid { Visibility = Visibility.Collapsed, Background = Theme.Brush(Palette.NoteHex(note.Color)) };
-        _privacyCover.Children.Add(new TextBlock { Text = "🔒", FontSize = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.5 });
+        var cover = Emo.Img(Emo.Monkey, 40, "가림 모드");
+        cover.HorizontalAlignment = HorizontalAlignment.Center;
+        cover.VerticalAlignment = VerticalAlignment.Center;
+        cover.Opacity = 0.85;
+        _privacyCover.Children.Add(cover);
 
         var layers = new Grid();
         layers.Children.Add(dock);
@@ -98,8 +102,9 @@ internal sealed class NoteWindow : Window
 
         _card = new Border
         {
-            Background = Theme.Brush(Palette.NoteHex(note.Color)), CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(10, 2, 8, 10), Margin = new Thickness(8), Effect = Theme.Shadow(16, 3, 0.18), Child = layers,
+            Background = Theme.Brush(Palette.NoteHex(note.Color)), CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(12, 4, 8, 10), Margin = new Thickness(8), Effect = Theme.Shadow(16, 3, 0.16), Child = layers,
+            BorderBrush = Theme.Brush(Colors.Black, dark ? 0 : 0.05), BorderThickness = new Thickness(1),
         };
         Content = _card;
 
@@ -206,46 +211,38 @@ internal sealed class NoteWindow : Window
         Hide();
     }
 
-    private void ShowMenu()
+    private void ShowMenu(UIElement target)
     {
-        var menu = new ContextMenu();
-        var colors = new MenuItem { Header = "색 바꾸기" };
+        var v = new StackPanel { Width = 236 };
+        v.Children.Add(new TextBlock { Text = "메모지 색", FontSize = 12, Foreground = Theme.Brush(Theme.Sub), Margin = new Thickness(6, 2, 0, 6) });
+        var colors = new WrapPanel { Margin = new Thickness(6, 0, 0, 4) };
         foreach (var (key, name, hex) in Palette.NoteColors)
         {
             var k = key;
-            var mi = new MenuItem { Header = name, Icon = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = Theme.Brush(hex), BorderBrush = Theme.Brush(Theme.Line), BorderThickness = new Thickness(1) } };
-            mi.Click += (_, _) =>
+            colors.Children.Add(U.Swatch(Theme.Hex(hex), _note.Color == key, () =>
             {
+                Popover.CloseAll();
                 var cur = _host.Store.Get<NoteItem>(_note.Id);
                 if (cur == null) return;
                 var c = (NoteItem)cur.Clone();
                 c.Color = k;
                 _host.Store.Save(c);
                 _host.Notes.Recreate(c.Id);
-            };
-            colors.Items.Add(mi);
+            }, name, 24));
         }
-        menu.Items.Add(colors);
-        var fmt = new MenuItem { Header = "꾸미기 도구 보이기" };
-        fmt.Click += (_, _) => { _editor.Toolbar.Visibility = Visibility.Visible; _editor.Box.Focus(); };
-        menu.Items.Add(fmt);
-        var fold = new MenuItem { Header = _collapsed ? "펼치기" : "접기 (머리줄 두 번 눌러도 됨)" };
-        fold.Click += (_, _) => ToggleCollapse();
-        menu.Items.Add(fold);
-        var hist = new MenuItem { Header = "변경 이력 (이전 내용으로 되돌리기)" };
-        hist.Click += (_, _) => _host.OpenHistory(0, _note.Id);
-        menu.Items.Add(hist);
-        menu.Items.Add(new Separator());
-        var del = new MenuItem { Header = "휴지통으로 (30일 안에 되살릴 수 있음)", Foreground = Theme.Brush(Theme.Holiday) };
-        del.Click += (_, _) =>
+        v.Children.Add(colors);
+        v.Children.Add(Popover.Sep());
+        v.Children.Add(Popover.Item(Emo.Crayon, "꾸미기 도구 보이기", () => { _editor.Toolbar.Visibility = Visibility.Visible; FocusEditor(); }));
+        v.Children.Add(Popover.Item(Emo.Dividers, _collapsed ? "펼치기" : "접기", ToggleCollapse, keys: "머리줄 두 번"));
+        v.Children.Add(Popover.Item(Emo.Clock, "변경 이력 (이전 내용으로)", () => _host.OpenHistory(0, _note.Id)));
+        v.Children.Add(Popover.Sep());
+        v.Children.Add(Popover.Item(Emo.Trash, "휴지통으로 (30일 안에 되살리기)", () =>
         {
             if (_dirty) SaveText();
             _host.Store.Delete(_note.Id);
             _host.Toast("메모지를 휴지통으로 옮겼어요", "되돌리려면 눌러 주세요", () => { _host.Store.Restore(_note.Id); });
-        };
-        menu.Items.Add(del);
-        menu.PlacementTarget = this;
-        menu.IsOpen = true;
+        }, danger: true));
+        Popover.Show(target, v, PlacementMode.Bottom);
     }
 }
 

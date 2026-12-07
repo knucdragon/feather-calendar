@@ -23,13 +23,15 @@ internal sealed class MarkupEditor : DockPanel
         {
             AcceptsReturn = true,
             AcceptsTab = false,
-            BorderThickness = new Thickness(compact ? 0 : 1),
-            BorderBrush = Theme.Brush(Theme.Line),
-            Background = compact ? Brushes.Transparent : Theme.Brush(Theme.Surface),
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            CaretBrush = Theme.Brush(Theme.Accent),
+            SelectionBrush = Theme.Brush(Theme.Accent),
+            FocusVisualStyle = null,
             Foreground = _defaultFg,
             FontFamily = Theme.Body,
             FontSize = compact ? 13.5 : 14,
-            Padding = new Thickness(compact ? 2 : 6),
+            Padding = new Thickness(compact ? 2 : 10, compact ? 2 : 8, compact ? 2 : 10, compact ? 2 : 8),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             SpellCheck = { IsEnabled = false },
         };
@@ -41,7 +43,19 @@ internal sealed class MarkupEditor : DockPanel
             SetDock(_toolbar, Dock.Top);
             Children.Add(_toolbar);
         }
-        Children.Add(_box);
+        if (compact) Children.Add(_box);
+        else
+        {
+            // 둥근 테두리 (글을 쓸 때는 강조색)
+            var frame = new Border
+            {
+                CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Theme.Brush(Theme.LineStrong),
+                Background = Theme.Brush("#FFFDF9"), Padding = new Thickness(2), Child = _box,
+            };
+            _box.GotKeyboardFocus += (_, _) => frame.BorderBrush = Theme.Brush(Theme.Accent);
+            _box.LostKeyboardFocus += (_, _) => frame.BorderBrush = Theme.Brush(Theme.LineStrong);
+            Children.Add(frame);
+        }
         Load(markup);
         _box.TextChanged += (_, _) => { if (!_loading) Changed?.Invoke(); };
         _box.PreviewMouseLeftButtonUp += OnClickCheck;
@@ -70,19 +84,32 @@ internal sealed class MarkupEditor : DockPanel
 
     private StackPanel BuildToolbar()
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         foreach (var (key, name, hex) in Palette.Highlighters)
         {
-            var sw = U.Swatch(Theme.Hex(hex), false, () => Highlight(key), $"형광펜 {name} (선택한 글자에)", 18);
+            var sw = U.Swatch(Theme.Hex(hex), false, () => Highlight(key), $"형광펜 {name} (고른 글자에, 안 고르면 그 줄)", 20);
+            sw.Margin = new Thickness(0, 0, 5, 0);
             bar.Children.Add(sw);
         }
-        bar.Children.Add(U.Icon("⌫", () => Highlight(null), "형광펜 지우기", 13));
-        bar.Children.Add(new Border { Width = 1, Background = Theme.Brush(Theme.Line), Margin = new Thickness(6, 2, 6, 2) });
-        bar.Children.Add(U.Icon("𝐁", () => EditingCommands.ToggleBold.Execute(null, _box), "굵게 (Ctrl+B)", 14));
-        bar.Children.Add(U.Icon("U̲", () => EditingCommands.ToggleUnderline.Execute(null, _box), "밑줄 (Ctrl+U)", 14));
-        bar.Children.Add(U.Icon("S̶", ToggleStrike, "취소선", 14));
-        bar.Children.Add(U.Icon("☑", ToggleCheckLine, "체크 상자 줄 (Ctrl+Shift+C)", 14));
+        bar.Children.Add(Tool("⌫", () => Highlight(null), "형광펜 지우기", 13));
+        bar.Children.Add(new Border { Width = 1, Background = Theme.Brush(Theme.Line), Margin = new Thickness(6, 4, 6, 4) });
+        bar.Children.Add(Tool("B", () => EditingCommands.ToggleBold.Execute(null, _box), "굵게 (Ctrl+B)", 14, FontWeights.Bold));
+        var u = Tool("U", () => EditingCommands.ToggleUnderline.Execute(null, _box), "밑줄 (Ctrl+U)", 14);
+        if (u.Content is TextBlock ut) ut.TextDecorations = TextDecorations.Underline;
+        bar.Children.Add(u);
+        var st = Tool("S", ToggleStrike, "취소선", 14);
+        if (st.Content is TextBlock stt) stt.TextDecorations = TextDecorations.Strikethrough;
+        bar.Children.Add(st);
+        bar.Children.Add(Tool("☑", ToggleCheckLine, "체크 상자 줄 (Ctrl+Shift+C)", 14));
         return bar;
+    }
+
+    private static Button Tool(string glyph, Action onClick, string tip, double size, FontWeight? weight = null)
+    {
+        var b = U.GlyphBtn(glyph, onClick, tip, 28, size, Theme.Brush(Theme.Ink, 0.75));
+        b.Margin = new Thickness(0, 0, 2, 0);
+        if (b.Content is TextBlock t && weight != null) t.FontWeight = weight.Value;
+        return b;
     }
 
     private void OnKey(object sender, KeyEventArgs e)

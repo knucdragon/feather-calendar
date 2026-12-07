@@ -190,7 +190,7 @@ internal static class Smoke
         s.Flush();
     }
 
-    private static bool Save(Visual v, double w, double h, string path, StringBuilder log)
+    private static bool Save(Visual v, double w, double h, string path, StringBuilder log, bool dark = false)
     {
         try
         {
@@ -205,7 +205,9 @@ internal static class Smoke
             var dv = new DrawingVisual();
             using (var dc = dv.RenderOpen())
             {
-                var bg = new LinearGradientBrush(Color.FromRgb(0x3A, 0x6E, 0x8F), Color.FromRgb(0xC9, 0xD8, 0xC5), 30);
+                var bg = dark
+                    ? new LinearGradientBrush(Color.FromRgb(0x1D, 0x2B, 0x3A), Color.FromRgb(0x3B, 0x2F, 0x4A), 30)
+                    : new LinearGradientBrush(Color.FromRgb(0x9C, 0xC3, 0xD5), Color.FromRgb(0xE8, 0xDF, 0xC8), 30);
                 dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
                 dc.DrawRectangle(new VisualBrush(v), null, new Rect(0, 0, w, h));
             }
@@ -224,26 +226,56 @@ internal static class Smoke
         }
     }
 
+    /// <summary>창 밖에 떠 있는 조각(팝오버 등)을 그림으로</summary>
+    private static bool SaveLoose(UIElement content, double w, string path, StringBuilder log)
+    {
+        var holder = new Border { Child = content, Width = w };
+        TextElement.SetFontFamily(holder, Theme.Body);
+        holder.Measure(new Size(w, double.PositiveInfinity));
+        double h = Math.Ceiling(holder.DesiredSize.Height) + 4;
+        return Save(holder, w, h, path, log);
+    }
+
     private static bool Shoot(AppHost host, string outDir, StringBuilder log)
     {
         bool ok = true;
-        // 1) 큰 달력
+        if (Theme.StyleError != null) { log.AppendLine("모양 사전 오류: " + Theme.StyleError); ok = false; }
+        int loaded = new[] { Emo.Search, Emo.Calendar, Emo.Monkey, Emo.MascotHappy, Emo.MascotSleepy }.Count(n => Emo.Src(n) != null);
+        log.AppendLine($"그림 읽기: {loaded}/5");
+        if (loaded < 5) ok = false;
+
+        // 1) 큰 달력 (밝은 종이 · 어두운 종이 · 가림 모드)
         var cal = host.Calendar!;
         cal.Width = 1500; cal.Height = 900;
+        cal.ForcePalette(Pal.Light);
         cal.Render();
         ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "1-big.png"), log);
-        // 2) 가림 모드
+        cal.ForcePalette(Pal.DarkPal);
+        cal.Render();
+        ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "1b-big-dark.png"), log, dark: true);
+        cal.ForcePalette(Pal.Light);
         host.Settings.PrivacyOn = true;
         cal.Render();
         ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "2-privacy.png"), log);
         host.Settings.PrivacyOn = false;
-        // 3) 작은 위젯
-        host.ToggleMode();
-        host.Calendar!.Render();
-        ok &= Save((Visual)host.Calendar.Content, 380, 760, Path.Combine(outDir, "3-mini.png"), log);
-        host.ToggleMode();
-        // 4) 창들
+        // 날짜 칸 메뉴 · 더 보기 메뉴
         var today = DateOnly.FromDateTime(DateTime.Today);
+        ok &= SaveLoose(Popover.Card(cal.BuildCellMenu(today)), 300, Path.Combine(outDir, "2b-cell-menu.png"), log);
+        ok &= SaveLoose(Popover.Card(cal.BuildMoreMenu()), 290, Path.Combine(outDir, "2c-more-menu.png"), log);
+        // 날짜 고르기
+        ok &= SaveLoose(Popover.Card(new MiniMonth(today, _ => { })), 300, Path.Combine(outDir, "2d-date-picker.png"), log);
+
+        // 3) 작은 위젯 (밝게 · 어둡게)
+        host.ToggleMode();
+        host.Calendar!.ForcePalette(Pal.Light);
+        host.Calendar.Render();
+        ok &= Save((Visual)host.Calendar.Content, 380, 780, Path.Combine(outDir, "3-mini.png"), log);
+        host.Calendar.ForcePalette(Pal.DarkPal);
+        host.Calendar.Render();
+        ok &= Save((Visual)host.Calendar.Content, 380, 780, Path.Combine(outDir, "3b-mini-dark.png"), log, dark: true);
+        host.ToggleMode();
+
+        // 4) 창들
         host.OpenDay(today);
         host.NewEvent(today, new TimeOnly(10, 15));
         // 반복 일정·반복 할 일 고치기 창 (반복 설명 줄 확인)
@@ -251,13 +283,15 @@ internal static class Smoke
         host.OpenRef(weeklyEv.Id, today, false);
         var weeklyTodo = host.Store.Live<TodoItem>().First(t => t.Recurrence != null);
         host.OpenTodo(weeklyTodo, today);
-        host.OpenSettings("sync");
+        host.OpenSettings("view");
         host.OpenSearch();
         host.OpenQuickAdd();
+        host.OpenHistory(0);
+        host.Toast("일정을 넣었어요", "투자심의위원회 · 일정 · 12월 15일(화) · 오후 3시~오후 5시", null, new[] { new ToastWindow.ToastAction("열기", () => { }), new ToastWindow.ToastAction("5분 뒤 다시", () => { }) });
         int n = 4;
         foreach (Window w in Application.Current.Windows)
         {
-            if (w is CalendarWindow || w is ToastWindow || w is NoteWindow || w.Content is not Visual vis) continue;
+            if (w is CalendarWindow || w is NoteWindow || w.Content is not Visual vis) continue;
             if (w is SearchWindow sw && sw.Content is FrameworkElement)
             {
                 // 검색어를 넣어 결과 모양 확인
@@ -270,9 +304,19 @@ internal static class Smoke
                 if (box != null) box.Text = "다음주 화요일 오후 3시~5시 투자심의위원회 #업무";
             }
             DoEvents();
-            double ww = double.IsNaN(w.Width) ? 600 : w.Width, hh = double.IsNaN(w.Height) || w.Height < 100 ? 700 : w.Height;
+            double ww = double.IsNaN(w.Width) ? 600 : w.Width;
+            double hh = w is ToastWindow || w is QuickAddWindow ? Math.Max(140, w.ActualHeight > 0 ? w.ActualHeight : 260) : double.IsNaN(w.Height) || w.Height < 100 ? 700 : w.Height;
             ok &= Save(vis, ww, hh, Path.Combine(outDir, $"{n++}-{w.GetType().Name}.png"), log);
         }
+        // 설정의 다른 쪽
+        var settings = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault();
+        if (settings != null)
+            foreach (var page in new[] { "sync", "alarm", "privacy" })
+            {
+                settings.Go(page);
+                DoEvents();
+                ok &= Save((Visual)settings.Content, settings.Width, settings.Height, Path.Combine(outDir, $"{n++}-settings-{page}.png"), log);
+            }
         // 5) 메모지
         foreach (Window w in Application.Current.Windows)
             if (w is NoteWindow nw && nw.Content is Visual nv)

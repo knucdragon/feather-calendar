@@ -142,11 +142,11 @@ internal sealed class AppHost
         {
             Settings.FirstRunDone = true;
             SaveSettings();
-            var first = new List<ToastWindow.ToastAction>();
-            if (Google.Config.IsConfigured) first.Add(new ToastWindow.ToastAction("구글 연결하기", () => OpenSettings("google")));
+            var first = new List<ToastWindow.ToastAction> { new("쓰는 법 보기", ShowTips) };
+            if (Google.Config.IsConfigured) first.Add(new ToastWindow.ToastAction("구글 연결", () => OpenSettings("google")));
             first.Add(new ToastWindow.ToastAction("동기화 켜기", () => OpenSettings("sync")));
-            Toast("깃털 캘린더를 시작했어요 🪶", $"날짜 칸을 두 번 누르면 메모·형광펜·할 일을 넣을 수 있어요. 어디서든 {Settings.Hotkeys.QuickAdd} 로 빠른 입력이 돼요.",
-                null, first, 40);
+            Toast("깃털 캘린더를 시작했어요", $"날짜 칸에 마우스를 올리면 ＋가 떠요. 어디서든 {Settings.Hotkeys.QuickAdd} 로 한 줄 입력이 돼요.",
+                null, first, 40, Emo.MascotHappy);
         }
         if (failed.Count > 0) Toast("단축키 일부를 등록하지 못했어요", string.Join(", ", failed) + " — 설정에서 바꿀 수 있어요", () => OpenSettings("privacy"));
         if (showToday) Calendar.GoToday();
@@ -254,7 +254,7 @@ internal sealed class AppHost
         Settings.PrivacyOn = on;
         SaveSettings();
         ApplyPrivacy();
-        if (on) Toast("가림 모드를 켰어요 🔒", $"{Settings.Hotkeys.Privacy} 로 다시 풀 수 있어요", null, null, 5);
+        if (on) Toast("가림 모드를 켰어요", $"{Settings.Hotkeys.Privacy} 로 다시 풀 수 있어요", null, null, 5);
     }
 
     private void ApplyPrivacy()
@@ -352,8 +352,37 @@ internal sealed class AppHost
         }
     }
 
-    public void Toast(string title, string body, Action? onClick, IReadOnlyList<ToastWindow.ToastAction>? actions = null, int seconds = 10) =>
-        ToastWindow.Show(title, body, onClick, actions, seconds);
+    public void Toast(string title, string body, Action? onClick, IReadOnlyList<ToastWindow.ToastAction>? actions = null, int seconds = 10, string? emoji = null) =>
+        ToastWindow.Show(title, body, onClick, actions, seconds, false, emoji);
+
+    /// <summary>쓰는 법·단축키 한눈에</summary>
+    public void ShowTips()
+    {
+        var h = Settings.Hotkeys;
+        var list = new StackPanel();
+        void Tip(string emoji, string title, string desc)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+            var img = Emo.Img(emoji, 22);
+            img.Margin = new Thickness(0, 1, 12, 0);
+            img.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(img, Dock.Left);
+            row.Children.Add(img);
+            row.Children.Add(U.V(U.T(title, 13.5, FontWeights.SemiBold, null, true), U.Sub(desc, 12)));
+            list.Children.Add(row);
+        }
+        Tip(Emo.Feather, $"어디서든 {h.QuickAdd} — 한 줄로 넣기", "내일 오후 3시 회의 · 할일 보고서 12/15 마감 · 매주 월요일 9시 팀회의 #업무");
+        Tip(Emo.Plus, "날짜 칸에 마우스를 올리면 ＋", "그 날에 바로 일정·할 일을 넣어요");
+        Tip(Emo.Spiral, "날짜 칸 두 번 누르기", "하루 보기: 메모·형광펜·할 일을 한 곳에서");
+        Tip(Emo.Crayon, "날짜 칸 오른쪽 단추", "형광펜 색을 바로 칠하고, 일정·할 일·마감을 넣어요");
+        Tip(Emo.Check, "동그라미 누르기", "할 일 완료 · 못 끝낸 일은 다음 날로 넘어가요");
+        Tip(Emo.Calendar, "일정·할 일을 끌어서 다른 날에 놓기", "날짜가 바뀌어요 (파일을 끌어다 놓으면 파일 할 일)");
+        Tip(Emo.Monkey, $"{h.Privacy} — 가림 모드", "회의·화면 공유 때 내용을 숨겨요 (발표 중엔 저절로)");
+        Tip(Emo.Search, $"{h.Search} — 검색", "초성만 써도 돼요: ㅈㄱㅂㄱ → 주간보고");
+        Tip(Emo.Memo, $"{h.NewNote} — 새 메모지", "바탕화면에 붙는 메모지 · 체크 상자·형광펜 가능");
+        Tip(Emo.Desktop, $"{h.ToggleMode} — 큰 달력 ↔ 작은 위젯", "");
+        Ask.Show(null, Emo.Bulb, "깃털 캘린더 쓰는 법", null, list);
+    }
 
     public static void OpenUrl(string url)
     {

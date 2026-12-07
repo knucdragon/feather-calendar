@@ -3,7 +3,7 @@ using FeatherCalendar.App.Ui;
 
 namespace FeatherCalendar.App.Windows;
 
-/// <summary>하루 자세히 보기: 형광펜·일정·할 일·메모를 한 곳에서</summary>
+/// <summary>하루 보기: 형광펜·일정·할 일·메모를 한 곳에서</summary>
 internal sealed class DayEditorWindow : FeatherWindow
 {
     private static readonly Dictionary<DateOnly, DayEditorWindow> OpenWindows = new();
@@ -12,7 +12,6 @@ internal sealed class DayEditorWindow : FeatherWindow
     private readonly StackPanel _top = new();
     private readonly StackPanel _events = new();
     private readonly StackPanel _todos = new();
-    private readonly StackPanel _hlRow = new() { Orientation = Orientation.Horizontal };
     private MarkupEditor _memo = null!;
     private readonly Border _memoHost = new();
     private readonly DispatcherTimer _memoTimer;
@@ -26,34 +25,44 @@ internal sealed class DayEditorWindow : FeatherWindow
         win.ShowAndFocus();
     }
 
-    private DayEditorWindow(AppHost host, DateOnly date) : base("", 520, 720)
+    private DayEditorWindow(AppHost host, DateOnly date) : base("하루 보기", 540, 780, Emo.Spiral)
     {
         _host = host;
         _date = date;
         _memoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _memoTimer.Tick += (_, _) => { _memoTimer.Stop(); SaveMemo(); };
-        var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
+        var root = new StackPanel();
         root.Children.Add(_top);
-        root.Children.Add(U.Card(U.V(U.Head("형광펜", 14), _hlRow)));
-        var evHead = new DockPanel();
-        var addEv = U.Btn("＋ 일정", () => _host.NewEvent(_date, null), "Ghost");
+
+        // 일정
+        var evHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var addEv = U.Btn("＋ 일정", () => _host.NewEvent(_date, null), "SoftPill");
+        addEv.Padding = new Thickness(10, 4, 10, 4);
         DockPanel.SetDock(addEv, Dock.Right);
         evHead.Children.Add(addEv);
-        evHead.Children.Add(U.Head("일정", 14));
+        var evTitle = U.Section(Emo.Calendar, "일정");
+        evTitle.Margin = new Thickness(0);
+        evHead.Children.Add(evTitle);
         root.Children.Add(U.Card(U.V(evHead, _events)));
-        var tdHead = new DockPanel();
-        var addTd = U.Btn("자세히 추가", () => _host.NewTodo(_date), "Ghost");
+
+        // 할 일
+        var tdHead = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var addTd = U.Btn("자세히 추가", () => _host.NewTodo(_date), "GhostPill");
+        addTd.Padding = new Thickness(10, 4, 10, 4);
         DockPanel.SetDock(addTd, Dock.Right);
         tdHead.Children.Add(addTd);
-        tdHead.Children.Add(U.Head("할 일", 14));
-        (var newHost, _newTodo) = U.Input("", "할 일을 쓰고 Enter (예: 보고서 초안 #업무)");
+        var tdTitle = U.Section(Emo.Check, "할 일");
+        tdTitle.Margin = new Thickness(0);
+        tdHead.Children.Add(tdTitle);
+        (var newHost, _newTodo) = U.Input("", "＋ 할 일을 쓰고 Enter  (예: 보고서 초안 #업무)");
+        newHost.Margin = new Thickness(0, 8, 0, 0);
         _newTodo.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; AddQuickTodo(); } };
         root.Children.Add(U.Card(U.V(tdHead, _todos, newHost)));
-        root.Children.Add(U.Card(U.V(U.Head("메모", 14), U.Sub("글자를 고르고 형광펜 색을 누르면 칠해져요 · ☑로 체크 상자 줄 · 쓰는 대로 저장", 11.5), _memoHost)));
-        var close = U.Btn("닫기", Close, "Primary");
-        close.HorizontalAlignment = HorizontalAlignment.Right;
-        root.Children.Add(close);
-        Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
+        // 메모
+        var memoHint = U.Hint("글자를 고르고 색을 누르면 형광펜 · ☑ 단추로 체크 줄 · 쓰는 대로 저장돼요");
+        root.Children.Add(U.Card(U.V(U.Section(Emo.Memo, "메모"), _memoHost, memoHint)));
+        SetBody(root);
 
         LoadAll();
         OpenWindows[_date] = this;
@@ -66,8 +75,8 @@ internal sealed class DayEditorWindow : FeatherWindow
         };
         PreviewKeyDown += (_, e) =>
         {
-            if (Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.Left) { e.Handled = true; Move(-1); }
-            else if (Keyboard.Modifiers == ModifierKeys.Alt && e.Key == Key.Right) { e.Handled = true; Move(1); }
+            if (Keyboard.Modifiers == ModifierKeys.Alt && (e.Key == Key.Left || e.SystemKey == Key.Left)) { e.Handled = true; Move(-1); }
+            else if (Keyboard.Modifiers == ModifierKeys.Alt && (e.Key == Key.Right || e.SystemKey == Key.Right)) { e.Handled = true; Move(1); }
         };
     }
 
@@ -77,8 +86,15 @@ internal sealed class DayEditorWindow : FeatherWindow
         if (_memoDirty) SaveMemo();
         if (OpenWindows.TryGetValue(_date, out var w) && w == this) OpenWindows.Remove(_date);
         _date = _date.AddDays(days);
+        if (OpenWindows.TryGetValue(_date, out var other) && other != this) other.Close();
         OpenWindows[_date] = this;
         LoadAll();
+    }
+
+    private void GoToday()
+    {
+        var t = DateOnly.FromDateTime(DateTime.Today);
+        if (t != _date) Move(t.DayNumber - _date.DayNumber);
     }
 
     private void OnData()
@@ -97,7 +113,7 @@ internal sealed class DayEditorWindow : FeatherWindow
     {
         Title = $"{Theme.DateLabel(_date)} — 깃털 캘린더";
         var memo = _host.Store.Get<DayMemoItem>(DayMemoItem.IdFor(_date));
-        _memo = new MarkupEditor(memo?.Text) { Height = 220 };
+        _memo = new MarkupEditor(memo?.Text) { Height = 200 };
         _memo.Changed += () => { _memoDirty = true; _memoTimer.Stop(); _memoTimer.Start(); };
         _memoHost.Child = _memo;
         RefreshLists();
@@ -108,51 +124,81 @@ internal sealed class DayEditorWindow : FeatherWindow
         var today = DateOnly.FromDateTime(DateTime.Today);
         var day = _host.View.Build(_date, _date, today).GetValueOrDefault(_date);
 
+        // 머리: 큰 날짜 · 이동 · 꼬리표 · 형광펜
         _top.Children.Clear();
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var nav = U.H(U.Btn("◀", () => Move(-1), "Ghost", "전날 (Alt+←)"), U.Btn("▶", () => Move(1), "Ghost", "다음 날 (Alt+→)"));
+        var head = new DockPanel { Margin = new Thickness(0, 2, 0, 10) };
+        var nav = U.H(
+            U.GlyphBtn("‹", () => Move(-1), "전날 (Alt+←)", 32, 18, null, Theme.Brush(Theme.Surface), Theme.Brush(Theme.LineStrong)),
+            U.GlyphBtn("›", () => Move(1), "다음 날 (Alt+→)", 32, 18, null, Theme.Brush(Theme.Surface), Theme.Brush(Theme.LineStrong)));
+        if (_date != today)
+        {
+            var back = U.Btn("오늘", GoToday, "SoftPill");
+            back.Padding = new Thickness(10, 4, 10, 4);
+            nav.Children.Insert(0, back);
+        }
+        nav.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(nav, Dock.Right);
         head.Children.Add(nav);
-        var title = new TextBlock { Text = _date.ToString("yyyy년 M월 d일 (dddd)", Theme.Ko), FontFamily = Theme.Title, FontSize = 22, FontWeight = FontWeights.ExtraBold, Foreground = Theme.Brush(Theme.Ink) };
-        var info = new List<string>();
-        if (Lunar.InRange(_date)) { var l = Lunar.ToLunar(_date); info.Add($"음력 {(l.Leap ? "윤" : "")}{l.Month}월 {l.Day}일"); }
-        if (day?.HolidayName != null) info.Add(day.HolidayName);
-        info.Add(day?.IsWorkday == true ? "근무일" : "쉬는 날");
-        var (mw, wk) = WorkCalendar.MonthWeek(_date);
-        info.Add($"{mw}월 {wk}주차");
-        if (_date == today) info.Insert(0, "오늘");
-        else info.Insert(0, _date > today ? $"{_date.DayNumber - today.DayNumber}일 뒤" : $"{today.DayNumber - _date.DayNumber}일 전");
-        head.Children.Add(U.V(title, U.Sub(string.Join(" · ", info), 12.5)));
+        bool red = day?.IsHoliday == true || _date.DayOfWeek == DayOfWeek.Sunday;
+        var title = new TextBlock { FontFamily = Theme.Title, FontWeight = FontWeights.ExtraBold, Foreground = Theme.Brush(red ? Theme.Holiday : Theme.Ink), VerticalAlignment = VerticalAlignment.Center };
+        title.Inlines.Add(new Run(_date.ToString(_date.Year == today.Year ? "M월 d일" : "yyyy년 M월 d일", Theme.Ko)) { FontSize = 26 });
+        title.Inlines.Add(new Run("  " + _date.ToString("dddd", Theme.Ko)) { FontSize = 15, FontFamily = Theme.Body, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(Theme.Sub) });
+        head.Children.Add(title);
         _top.Children.Add(head);
 
-        // 형광펜
-        _hlRow.Children.Clear();
+        var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        if (_date == today) chips.Children.Add(U.Chip("오늘", Theme.Accent));
+        else chips.Children.Add(U.Chip(_date > today ? $"{_date.DayNumber - today.DayNumber}일 뒤" : $"{today.DayNumber - _date.DayNumber}일 전", Theme.Sub, 12, 0.12));
+        if (day?.HolidayName != null) chips.Children.Add(U.Chip(day.HolidayName, Theme.Holiday));
+        if (Lunar.InRange(_date)) { var l = Lunar.ToLunar(_date); chips.Children.Add(U.Chip($"음력 {(l.Leap ? "윤" : "")}{l.Month}월 {l.Day}일", Theme.Sub, 12, 0.12)); }
+        chips.Children.Add(U.Chip(day?.IsWorkday == true ? "근무일" : "쉬는 날", day?.IsWorkday == true ? Theme.Sub : Theme.Ok, 12, 0.12));
+        var (mw, wk) = WorkCalendar.MonthWeek(_date);
+        chips.Children.Add(U.Chip($"{mw}월 {wk}주차", Theme.Sub, 12, 0.12));
+        _top.Children.Add(chips);
+
+        var hlRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var hlLabel = Emo.With(Emo.Crayon, "날짜 칸 형광펜", 17, 13, FontWeights.SemiBold, Theme.Brush(Theme.Ink));
+        hlLabel.Margin = new Thickness(0, 0, 14, 0);
+        hlRow.Children.Add(hlLabel);
         var hl = day?.Highlight;
         foreach (var (key, name, hex) in Palette.Highlighters)
         {
             var k = key;
-            _hlRow.Children.Add(U.Swatch(Theme.Hex(hex), hl == key, () => _host.SetHighlight(_date, hl == k ? null : k), $"날짜 칸을 {name}색으로", 26));
+            hlRow.Children.Add(U.Swatch(Theme.Hex(hex), hl == key, () => _host.SetHighlight(_date, hl == k ? null : k), $"날짜 칸을 {name}색으로", 26));
         }
-        _hlRow.Children.Add(U.Btn("지우기", () => _host.SetHighlight(_date, null), "Ghost"));
+        if (hl != null)
+        {
+            var clear = U.Btn("지우기", () => _host.SetHighlight(_date, null), "GhostPill");
+            clear.Padding = new Thickness(8, 3, 8, 3);
+            hlRow.Children.Add(clear);
+        }
+        _top.Children.Add(U.Card(hlRow, 12));
 
         // 일정
         _events.Children.Clear();
-        if (day == null || day.Events.Count == 0) _events.Children.Add(U.Sub("일정이 없어요"));
+        if (day == null || day.Events.Count == 0) _events.Children.Add(EmptyLine(Emo.Coffee, "일정이 없어요"));
         else foreach (var e in day.Events)
             {
-                var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-                var bar = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = Theme.Brush(e.Color), Margin = new Thickness(0, 2, 8, 2) };
+                var row = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(8, 7, 8, 7), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+                var dock = new DockPanel();
+                var bar = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = Theme.Brush(e.Color), Margin = new Thickness(0, 1, 10, 1) };
                 DockPanel.SetDock(bar, Dock.Left);
-                row.Children.Add(bar);
-                var t = new TextBlock { FontSize = 13.5, TextWrapping = TextWrapping.Wrap };
-                if (e.Overlaps) t.Inlines.Add(new Run("⚠ ") { Foreground = Theme.Brush(Theme.Warn) });
-                if (e.IsDeadline) t.Inlines.Add(new Run("⏰ "));
-                t.Inlines.Add(new Run(e.AllDay ? "종일  " : $"{e.Start:HH:mm}~{e.End:HH:mm}  ") { Foreground = Theme.Brush(Theme.Sub) });
+                dock.Children.Add(bar);
+                var time = new TextBlock { Text = e.AllDay ? "종일" : $"{e.Start:HH:mm}\n{e.End:HH:mm}", FontSize = 12, Foreground = Theme.Brush(Theme.Sub), Width = 44, VerticalAlignment = VerticalAlignment.Center, LineHeight = 16 };
+                DockPanel.SetDock(time, Dock.Left);
+                dock.Children.Add(time);
+                var t = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                if (e.Overlaps) t.Inlines.Add(Emo.Inline(Emo.Warn, 14));
+                if (e.IsDeadline) t.Inlines.Add(Emo.Inline(Emo.Alarm, 14));
                 var tr = new Run(e.Title) { FontWeight = FontWeights.SemiBold };
                 if (e.Highlight != null) tr.Background = Theme.Brush(Palette.HighlighterHex(e.Highlight));
                 t.Inlines.Add(tr);
-                t.Inlines.Add(new Run($"   {e.CalendarName}{(e.Location != null ? " · " + e.Location : "")}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
-                row.Children.Add(t);
+                t.Inlines.Add(new LineBreak());
+                t.Inlines.Add(new Run($"{e.CalendarName}{(e.Location != null ? " · " + e.Location : "")}{(e.Recurring ? " · 반복" : "")}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
+                dock.Children.Add(t);
+                row.Child = dock;
+                row.MouseEnter += (_, _) => row.Background = Theme.Brush(Theme.Hover);
+                row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
                 var ee = e;
                 row.MouseLeftButtonUp += (_, _) => _host.OpenEntry(ee);
                 _events.Children.Add(row);
@@ -160,37 +206,50 @@ internal sealed class DayEditorWindow : FeatherWindow
 
         // 할 일
         _todos.Children.Clear();
-        if (day == null || day.Todos.Count == 0) _todos.Children.Add(U.Sub("할 일이 없어요"));
+        if (day == null || day.Todos.Count == 0) _todos.Children.Add(EmptyLine(Emo.Seedling, "할 일이 없어요"));
         else foreach (var t in day.Todos)
             {
-                var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
-                var cb = new CheckBox { IsChecked = t.Done, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
                 var tt = t;
-                cb.Click += (_, _) => _host.ToggleTodo(tt.Item, tt.ShownOn);
-                DockPanel.SetDock(cb, Dock.Left);
-                row.Children.Add(cb);
-                var edit = U.Btn("✎", () => _host.OpenTodo(tt.Item, tt.ShownOn), "Ghost", "고치기");
+                var row = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(8, 6, 4, 6), Background = Brushes.Transparent };
+                var dock = new DockPanel();
+                var check = U.CircleCheck(t.Done, Theme.Hex(t.Color), 18, () => _host.ToggleTodo(tt.Item, tt.ShownOn));
+                check.Margin = new Thickness(0, 0, 10, 0);
+                DockPanel.SetDock(check, Dock.Left);
+                dock.Children.Add(check);
+                var edit = U.GlyphBtn("✎", () => _host.OpenTodo(tt.Item, tt.ShownOn), "자세히 고치기", 28, 13, Theme.Brush(Theme.Sub));
+                edit.Opacity = 0.35;
                 DockPanel.SetDock(edit, Dock.Right);
-                row.Children.Add(edit);
-                var text = new TextBlock { FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = t.Done ? Theme.Brush(Theme.Sub) : Theme.Brush(Theme.Ink) };
-                if (t.Item.IsDeadline) text.Inlines.Add(new Run("⏰ "));
-                if (t.CarriedDays > 0) text.Inlines.Add(new Run($"↪ {t.CarriedDays}일째  ") { Foreground = Theme.Brush(Theme.Warn) });
-                if (t.CarriedDays < 0) text.Inlines.Add(new Run("(오늘로 넘어감) ") { Foreground = Theme.Brush(Theme.Sub) });
+                dock.Children.Add(edit);
+                var text = new TextBlock { FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = t.Done ? Theme.Brush(Theme.Sub) : Theme.Brush(Theme.Ink), Cursor = Cursors.Hand };
+                if (t.Item.IsDeadline) text.Inlines.Add(Emo.Inline(Emo.Alarm, 14));
                 var r = new Run(t.Item.Title);
                 if (t.Done) r.TextDecorations = TextDecorations.Strikethrough;
                 text.Inlines.Add(r);
+                if (t.CarriedDays > 0) text.Inlines.Add(new Run($"  ↪ {t.CarriedDays}일째") { Foreground = Theme.Brush(Theme.Warn), FontSize = 12, FontWeight = FontWeights.SemiBold });
+                if (t.CarriedDays < 0) text.Inlines.Add(new Run("  오늘로 넘어감") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
                 if (t.Item.IsRecurring) text.Inlines.Add(new Run("  🔁") { FontSize = 11 });
                 if (t.Item.Time is TimeOnly tm) text.Inlines.Add(new Run($"  {tm:HH:mm}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
                 if (t.Item.FilePath != null)
                 {
-                    var link = new Hyperlink(new Run("  📎 " + Path.GetFileName(t.Item.FilePath)));
+                    var link = new Hyperlink(new Run("  📎 " + Path.GetFileName(t.Item.FilePath))) { Foreground = Theme.Brush(Theme.AccentDeep) };
                     var path = t.Item.FilePath;
                     link.Click += (_, _) => AppHost.OpenUrl(path);
                     text.Inlines.Add(link);
                 }
-                row.Children.Add(text);
+                text.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource is not Hyperlink) _host.OpenTodo(tt.Item, tt.ShownOn); };
+                dock.Children.Add(text);
+                row.Child = dock;
+                row.MouseEnter += (_, _) => { row.Background = Theme.Brush(Theme.Hover); edit.Opacity = 1; };
+                row.MouseLeave += (_, _) => { row.Background = Brushes.Transparent; edit.Opacity = 0.35; };
                 _todos.Children.Add(row);
             }
+    }
+
+    private static FrameworkElement EmptyLine(string emoji, string text)
+    {
+        var p = Emo.With(emoji, text, 18, 13, null, Theme.Brush(Theme.Sub));
+        p.Margin = new Thickness(6, 4, 0, 4);
+        return p;
     }
 
     private void AddQuickTodo()

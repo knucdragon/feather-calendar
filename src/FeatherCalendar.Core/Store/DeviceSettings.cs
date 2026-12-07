@@ -72,8 +72,12 @@ public sealed class DeviceSettings
     public double MiniWidth { get; set; } = 340;
     /// <summary>칸 배경 진하기 0~100 (0이면 빈 곳 클릭이 바탕화면으로 감)</summary>
     public int CellOpacity { get; set; } = 18;
+    /// <summary>달력 종이 진하기 20~100 (낮을수록 바탕화면이 비침)</summary>
+    public int CardOpacity { get; set; } = 92;
     public double FontScale { get; set; } = 1.0;
     public bool ShowLunar { get; set; } = true;
+    /// <summary>음력을 날마다 보이기 (끄면 초하루·보름만)</summary>
+    public bool LunarEveryDay { get; set; }
     public bool ShowWeekNumbers { get; set; } = true;
     public bool WeekStartsMonday { get; set; }
     public bool AvoidIcons { get; set; } = true;

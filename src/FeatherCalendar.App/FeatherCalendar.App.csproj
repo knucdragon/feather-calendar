@@ -38,6 +38,13 @@
     <Resource Include="..\..\res\app.ico">
       <Link>app.ico</Link>
     </Resource>
+    <!-- 토스페이스 그림·깃털이 (WPF는 컬러 이모지 글꼴을 흑백으로 그려서 PNG로 넣음) -->
+    <Resource Include="..\..\res\emoji\*.png">
+      <Link>res\emoji\%(Filename)%(Extension)</Link>
+    </Resource>
+    <Resource Include="..\..\res\mascot\*.png">
+      <Link>res\mascot\%(Filename)%(Extension)</Link>
+    </Resource>
   </ItemGroup>
 
 </Project>

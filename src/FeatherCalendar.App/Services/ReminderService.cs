@@ -58,7 +58,7 @@ internal sealed class ReminderService
             {
                 _snoozed.Remove(kv.Key);
                 var parts = kv.Key.Split('\u001f');
-                if (parts.Length >= 3) ToastWindow.Show(parts[0], parts[1], () => _host.OpenRef(parts[2], DateOnly.FromDateTime(now), parts[2].Contains('|')), null, 30, _host.Settings.ReminderSound);
+                if (parts.Length >= 3) ToastWindow.Show(parts[0], parts[1], () => _host.OpenRef(parts[2], DateOnly.FromDateTime(now), parts[2].Contains('|')), null, 30, _host.Settings.ReminderSound, Emo.Bell);
             }
             MorningSummary(now, ref changed);
             if (changed) Save();
@@ -78,11 +78,11 @@ internal sealed class ReminderService
         if (r.Kind is "event" or "google" or "todo")
             actions.Add(new("5분 뒤 다시", () => _snoozed[$"{r.Title}\u001f{r.Body}\u001f{r.Ref}"] = DateTime.Now.AddMinutes(5)));
         if (_host.PrivacyActive)
-            ToastWindow.Show("🔔 알림이 있어요", "가림 모드라 내용은 숨겼어요", () => _host.OpenRef(r.Ref, r.Date, r.Kind == "google"), actions, 30, _host.Settings.ReminderSound);
+            ToastWindow.Show("알림이 있어요", "가림 모드라 내용은 숨겼어요", () => _host.OpenRef(r.Ref, r.Date, r.Kind == "google"), actions, 30, _host.Settings.ReminderSound, Emo.Monkey);
         else
         {
-            var icon = r.Kind switch { "deadline" => "⏰ ", "todo" => "☑ ", _ => "🔔 " };
-            ToastWindow.Show(icon + r.Title, r.Body, () => _host.OpenRef(r.Ref, r.Date, r.Kind == "google"), actions, r.Kind == "deadline" ? 60 : 30, _host.Settings.ReminderSound);
+            var icon = r.Kind switch { "deadline" => Emo.Alarm, "todo" => Emo.Check, _ => Emo.Bell };
+            ToastWindow.Show(r.Title, r.Body, () => _host.OpenRef(r.Ref, r.Date, r.Kind == "google"), actions, r.Kind == "deadline" ? 60 : 30, _host.Settings.ReminderSound, icon);
         }
     }
 
@@ -108,6 +108,6 @@ internal sealed class ReminderService
         if (todos > 0) parts.Add($"할 일 {todos}개");
         if (carried > 0) parts.Add($"밀린 할 일 {carried}개");
         if (dl.Count > 0) parts.Add($"이번 주 마감 {dl.Count}개 (가장 가까운 것: {dl[0].Label} {dl[0].Title})");
-        ToastWindow.Show(now.Hour < 12 ? "좋은 아침이에요 ☀" : "오늘 요약", string.Join(" · ", parts), () => _host.OpenDay(today), null, 20);
+        ToastWindow.Show(now.Hour < 12 ? "좋은 아침이에요" : "오늘 요약", string.Join(" · ", parts), () => _host.OpenDay(today), null, 20, false, now.Hour < 12 ? Emo.Sun : Emo.MascotHappy);
     }
 }
