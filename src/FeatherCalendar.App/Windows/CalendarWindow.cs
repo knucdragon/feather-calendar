@@ -494,7 +494,7 @@ internal sealed class CalendarWindow : Window
         p.Children.Add(new TextBlock { Text = text, FontSize = Fs(12), Foreground = SubB, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
         return new Border
         {
-            Background = B(_pal.Tile, Math.Max(0.6, Op)), CornerRadius = new CornerRadius(999), Padding = new Thickness(8, 3, 10, 3), Margin = new Thickness(0, 0, 6, 0),
+            Background = B(_pal.Tile, Math.Max(0.6, Op)), CornerRadius = new CornerRadius(Fs(11)), Padding = new Thickness(8, 3, 10, 3), Margin = new Thickness(0, 0, 6, 0),
             Child = p, ToolTip = tip,
         };
     }
@@ -510,7 +510,7 @@ internal sealed class CalendarWindow : Window
         p.Children.Add(new TextBlock { Text = d.Title, FontSize = size, Foreground = Ink, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center, MaxWidth = Fs(210), TextTrimming = TextTrimming.CharacterEllipsis });
         var chip = new Border
         {
-            Background = B(Theme.Mix(_pal.Paper, color, _pal.Dark ? 0.22 : 0.12)), CornerRadius = new CornerRadius(999),
+            Background = B(Theme.Mix(_pal.Paper, color, _pal.Dark ? 0.22 : 0.12)), CornerRadius = new CornerRadius(size + 1),
             Padding = new Thickness(9, 4, 12, 4), Margin = new Thickness(0, 0, 6, 6), Cursor = Cursors.Hand,
             ToolTip = $"{d.Date.ToString("M월 d일 (ddd)", Theme.Ko)} 마감", Child = p,
         };
@@ -575,9 +575,12 @@ internal sealed class CalendarWindow : Window
         bool other = d.Month != _month.Month;
         bool isToday = d == today;
         string? hl = day?.Highlight;
-        Brush bg = hl != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(hl)), _pal.Dark ? 0.45 : 0.85))
+        var tile = d.DayOfWeek == DayOfWeek.Sunday || day?.IsHoliday == true ? Theme.Mix(_pal.Tile, _pal.Holiday, _pal.Dark ? 0.06 : 0.035)
+            : d.DayOfWeek == DayOfWeek.Saturday ? Theme.Mix(_pal.Tile, _pal.Saturday, _pal.Dark ? 0.06 : 0.035)
+            : _pal.Tile;
+        Brush bg = hl != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(hl)), _pal.Dark ? 0.40 : 0.62))
             : isToday ? B(_pal.AccentSoft, Math.Max(0.85, Op))
-            : B(_pal.Tile, other ? Op * 0.4 : Math.Max(0.35, Op * 0.95));
+            : B(tile, other ? Op * 0.4 : Math.Max(0.35, Op * 0.95));
         var cell = new Border
         {
             Background = bg, CornerRadius = new CornerRadius(Fs(14)), Margin = new Thickness(3), Padding = new Thickness(Fs(9), Fs(6), Fs(7), Fs(4)),
@@ -655,7 +658,7 @@ internal sealed class CalendarWindow : Window
                 foreach (var l in lines.Take(shown)) stack.Children.Add(l);
                 var more = new Border
                 {
-                    Background = B(_pal.Dark ? Colors.White : Colors.Black, 0.06), CornerRadius = new CornerRadius(999), Padding = new Thickness(Fs(7), 0, Fs(7), Fs(1)),
+                    Background = B(_pal.Dark ? Colors.White : Colors.Black, 0.06), CornerRadius = new CornerRadius(Fs(8)), Padding = new Thickness(Fs(7), 0, Fs(7), Fs(1)),
                     HorizontalAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand, Margin = new Thickness(0, Fs(1), 0, 0), ToolTip = "이 날 모두 보기",
                     Child = new TextBlock { Text = $"+{lines.Count - shown}개 더", FontSize = Fs(11), Foreground = sub, FontWeight = FontWeights.Medium },
                 };
@@ -1127,7 +1130,7 @@ internal sealed class CalendarWindow : Window
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(day?.Highlight != null && !isToday ? Fs(9) : size / 2),
             Background = isToday ? B(red ? _pal.Holiday : _pal.Accent)
-                : day?.Highlight != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(day.Highlight)), _pal.Dark ? 0.5 : 0.9))
+                : day?.Highlight != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(day.Highlight)), _pal.Dark ? 0.45 : 0.75))
                 : sel ? B(_pal.AccentSoft) : Brushes.Transparent,
             BorderBrush = B(_pal.Accent), BorderThickness = new Thickness(sel && !isToday && day?.Highlight != null ? 1.5 : 0),
             Child = new TextBlock

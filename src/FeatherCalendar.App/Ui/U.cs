@@ -244,7 +244,7 @@ internal static class U
     {
         return new Border
         {
-            Background = Theme.Brush(color, soft), CornerRadius = new CornerRadius(999), Padding = new Thickness(9, 3, 9, 3),
+            Background = Theme.Brush(color, soft), CornerRadius = new CornerRadius(size), Padding = new Thickness(9, 3, 9, 3),
             Margin = new Thickness(0, 0, 6, 4), VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = text, FontSize = size, Foreground = Theme.Brush(color), FontWeight = FontWeights.SemiBold },
         };
@@ -260,7 +260,7 @@ internal static class U
         p.Children.Add(new TextBlock { Text = text, FontSize = size, Foreground = Theme.Brush(fg ?? Theme.Ink), FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
         return new Border
         {
-            Background = Theme.Brush(bg ?? Theme.Hover), CornerRadius = new CornerRadius(999), Padding = new Thickness(9, 4, 11, 4),
+            Background = Theme.Brush(bg ?? Theme.Hover), CornerRadius = new CornerRadius(size + 1), Padding = new Thickness(9, 4, 11, 4),
             Margin = new Thickness(0, 0, 6, 6), VerticalAlignment = VerticalAlignment.Center, Child = p,
         };
     }
@@ -513,6 +513,13 @@ internal class FeatherWindow : Window
     }
 
     protected bool CloseOnEscape { get; set; } = true;
+
+    /// <summary>창 높이를 내용에 맞춤 (화면 높이의 90%까지, 넘치면 스크롤)</summary>
+    protected void FitHeight()
+    {
+        MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height * 0.9);
+        SizeToContent = SizeToContent.Height;
+    }
 
     public string HeadTitle { get => _titleText.Text; set { _titleText.Text = value; Title = value; } }
 

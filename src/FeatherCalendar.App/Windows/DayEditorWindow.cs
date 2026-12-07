@@ -239,11 +239,11 @@ internal sealed class DayEditorWindow : FeatherWindow
                 text.Inlines.Add(r);
                 if (t.CarriedDays > 0) text.Inlines.Add(new Run($"  ↪ {t.CarriedDays}일째") { Foreground = Theme.Brush(Theme.Warn), FontSize = 12, FontWeight = FontWeights.SemiBold });
                 if (t.CarriedDays < 0) text.Inlines.Add(new Run("  오늘로 넘어감") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
-                if (t.Item.IsRecurring) text.Inlines.Add(new Run("  🔁") { FontSize = 11 });
-                if (t.Item.Time is TimeOnly tm) text.Inlines.Add(new Run($"  {tm:HH:mm}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
+                if (t.Item.IsRecurring) text.Inlines.Add(new Run("  · 반복") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
+                if (t.Item.Time is TimeOnly tm) text.Inlines.Add(new Run($"  · {tm:HH:mm}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
                 if (t.Item.FilePath != null)
                 {
-                    var link = new Hyperlink(new Run("  📎 " + Path.GetFileName(t.Item.FilePath))) { Foreground = Theme.Brush(Theme.AccentDeep) };
+                    var link = new Hyperlink(new Run("  · 파일 " + Path.GetFileName(t.Item.FilePath))) { Foreground = Theme.Brush(Theme.AccentDeep) };
                     var path = t.Item.FilePath;
                     link.Click += (_, _) => AppHost.OpenUrl(path);
                     text.Inlines.Add(link);

@@ -158,7 +158,10 @@ internal static class Theme
     /// <summary>기본 모양 (단추·입력칸·고르기·체크·스위치·끌기 막대·스크롤·풍선 도움말). 코드 대신 XAML 글로 둬서 한눈에 보이게 함</summary>
     private const string StylesXaml = """
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="clr-namespace:FeatherCalendar.App.Ui;assembly=FeatherCalendar">
+
+  <ui:HalfHeightConverter x:Key="Half"/>
 
   <!-- 단추: 배경 위에 글자색을 살짝 덮어 눌림·올림을 보여 줌 (스타일마다 따로 만들 필요 없음) -->
   <ControlTemplate x:Key="BtnT" TargetType="Button">
@@ -179,8 +182,10 @@ internal static class Theme
   <ControlTemplate x:Key="PillT" TargetType="Button">
     <Grid>
       <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="999"/>
-      <Border x:Name="h" Background="{TemplateBinding Foreground}" CornerRadius="999" Opacity="0"/>
+              BorderThickness="{TemplateBinding BorderThickness}"
+              CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Half}}"/>
+      <Border x:Name="h" Background="{TemplateBinding Foreground}" Opacity="0"
+              CornerRadius="{Binding ActualHeight, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Half}}"/>
       <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                         VerticalAlignment="Center" RecognizesAccessKey="False"/>
     </Grid>
@@ -271,7 +276,7 @@ internal static class Theme
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
           <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="12">
-            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                           Focusable="False" HorizontalScrollBarVisibility="Hidden"/>
           </Border>
           <ControlTemplate.Triggers>
@@ -297,7 +302,7 @@ internal static class Theme
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
           <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="#E2DBCF" BorderThickness="0,0,0,1.5">
-            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" HorizontalScrollBarVisibility="Hidden"/>
+            <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#4F6BED"/></Trigger>

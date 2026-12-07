@@ -270,6 +270,13 @@ internal static class Smoke
         }
     }
 
+    private static double MiniHeight(Window w)
+    {
+        if (w.Content is not FrameworkElement fe) return 780;
+        fe.Measure(new Size(380, double.PositiveInfinity));
+        return Math.Ceiling(Math.Max(200, fe.DesiredSize.Height));
+    }
+
     /// <summary>창 밖에 떠 있는 조각(팝오버 등)을 그림으로</summary>
     private static bool SaveLoose(UIElement content, double w, string path, StringBuilder log)
     {
@@ -313,10 +320,10 @@ internal static class Smoke
         host.ToggleMode();
         host.Calendar!.ForcePalette(Pal.Light);
         host.Calendar.Render();
-        ok &= Save((Visual)host.Calendar.Content, 380, 780, Path.Combine(outDir, "3-mini.png"), log);
+        ok &= Save((Visual)host.Calendar.Content, 380, MiniHeight(host.Calendar), Path.Combine(outDir, "3-mini.png"), log);
         host.Calendar.ForcePalette(Pal.DarkPal);
         host.Calendar.Render();
-        ok &= Save((Visual)host.Calendar.Content, 380, 780, Path.Combine(outDir, "3b-mini-dark.png"), log, dark: true);
+        ok &= Save((Visual)host.Calendar.Content, 380, MiniHeight(host.Calendar), Path.Combine(outDir, "3b-mini-dark.png"), log, dark: true);
         host.ToggleMode();
 
         // 4) 창들
@@ -331,8 +338,8 @@ internal static class Smoke
         host.OpenTodo(weeklyTodo, today);
         host.OpenSettings("view");
         host.OpenSearch();
-        host.OpenQuickAdd();
         host.OpenHistory(0);
+        host.OpenQuickAdd();
         host.Toast("일정을 넣었어요", "투자심의위원회 · 일정 · 12월 15일(화) · 오후 3시~오후 5시", null, new[] { new ToastWindow.ToastAction("열기", () => { }), new ToastWindow.ToastAction("5분 뒤 다시", () => { }) });
         int n = 4;
         foreach (Window w in Application.Current.Windows)
@@ -352,8 +359,9 @@ internal static class Smoke
                 if (box != null) box.Text = "다음주 화요일 오후 3시~5시 투자심의위원회 #업무";
             }
             DoEvents();
-            double ww = double.IsNaN(w.Width) ? 600 : w.Width;
-            double hh = w is ToastWindow || w is QuickAddWindow ? Math.Max(140, w.ActualHeight > 0 ? w.ActualHeight : 260) : double.IsNaN(w.Height) || w.Height < 100 ? 700 : w.Height;
+            double ww = w.ActualWidth > 100 ? w.ActualWidth : double.IsNaN(w.Width) ? 600 : w.Width;
+            double hh = w is ToastWindow || w is QuickAddWindow ? Math.Max(140, w.ActualHeight > 0 ? w.ActualHeight : 260)
+                : w.ActualHeight > 100 ? w.ActualHeight : double.IsNaN(w.Height) || w.Height < 100 ? 700 : w.Height;
             ok &= Save(vis, ww, hh, Path.Combine(outDir, $"{n++}-{w.GetType().Name}.png"), log);
         }
         // 설정의 다른 쪽

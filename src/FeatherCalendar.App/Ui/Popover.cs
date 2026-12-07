@@ -201,6 +201,7 @@ internal sealed class DateField : Button
         BorderBrush = Theme.Brush(Theme.Hover);
         Padding = new Thickness(11, 6, 13, 6);
         Margin = new Thickness(0, 0, 6, 0);
+        HorizontalAlignment = HorizontalAlignment.Left;
         var p = new StackPanel { Orientation = Orientation.Horizontal };
         var img = Emo.Img(Emo.Calendar, 15);
         img.Margin = new Thickness(0, 0, 7, 0);

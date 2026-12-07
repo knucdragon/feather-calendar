@@ -107,6 +107,7 @@ internal sealed class TodoEditorWindow : FeatherWindow
         root.Children.Add(noteCard);
         RefreshChips();
         SetBody(root);
+        FitHeight();
 
         var left = new List<UIElement>();
         if (item != null)

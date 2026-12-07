@@ -258,6 +258,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         if (readOnly && _description != null) _description.IsEnabled = false;
 
         SetBody(root);
+        FitHeight();
 
         // 단추
         var left = new List<UIElement>();
