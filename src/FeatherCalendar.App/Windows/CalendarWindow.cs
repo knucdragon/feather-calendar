@@ -21,6 +21,7 @@ internal sealed class CalendarWindow : Window
     private Dictionary<DateOnly, DayData> _days = new();
     private Point _dragStart;
     private bool _placing;
+    private Size _renderedSize;
 
     public CalendarWindow(AppHost host)
     {
@@ -47,7 +48,14 @@ internal sealed class CalendarWindow : Window
             var src = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             src?.AddHook(WndProc);
         };
-        SizeChanged += (_, _) => { if (!_placing) Render(); };
+        SizeChanged += (_, e) =>
+        {
+            SizeChangedCount++;
+            if (_placing) return;
+            // 크기가 실제로 달라졌을 때만 다시 그림 (같은 크기로 오는 알림에 다시 그리면 끝없이 돌 수 있음)
+            if (Math.Abs(e.NewSize.Width - _renderedSize.Width) < 1 && Math.Abs(e.NewSize.Height - _renderedSize.Height) < 1) return;
+            Render();
+        };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(Place));
     }
 
@@ -220,8 +228,14 @@ internal sealed class CalendarWindow : Window
 
     // ───────────────────────── 그리기 ─────────────────────────
 
+    /// <summary>화면 점검용: 몇 번 그렸는지·마지막으로 누가 불렀는지</summary>
+    public static int RenderCount, SizeChangedCount;
+    public static string? LastRenderCaller;
+
     public void Render()
     {
+        RenderCount++;
+        if (RenderCount % 50 == 1) LastRenderCaller = Environment.StackTrace;
         try
         {
             var (from, to) = VisibleRange();
@@ -231,6 +245,7 @@ internal sealed class CalendarWindow : Window
             if (today < from || today > to)
                 foreach (var kv in _host.View.Build(today, today, today)) _days[kv.Key] = kv.Value;
             _root.Child = Mode == WidgetMode.Big ? BuildBig(today) : BuildMini(today);
+            _renderedSize = new Size(ActualWidth, ActualHeight);
         }
         catch (Exception ex)
         {
@@ -252,9 +267,7 @@ internal sealed class CalendarWindow : Window
             BorderBrush = _pal.Dark ? B(Colors.White, 0.07) : B(Colors.White, 0.9), BorderThickness = new Thickness(1),
             Child = child,
         };
-        var shadowed = Theme.SoftShadow(card, radius, _pal.Dark);
-        if (shadowed is FrameworkElement fe) fe.Margin = new Thickness(10, 8, 10, 12);
-        return shadowed;
+        return Theme.SoftShadow(card, radius, _pal.Dark);
     }
 
     // ───────────── 큰 달력 ─────────────
@@ -544,7 +557,7 @@ internal sealed class CalendarWindow : Window
         if (isToday)
             num = new Border
             {
-                Width = Fs(25), Height = Fs(25), CornerRadius = new CornerRadius(Fs(12.5)), Background = B(red ? _pal.Holiday : _pal.Accent), Margin = new Thickness(-Fs(4), 0, 0, 0),
+                Width = Fs(25), Height = Fs(25), CornerRadius = new CornerRadius(Fs(12.5)), Background = B(red ? _pal.Holiday : _pal.Accent),
                 Child = new TextBlock { Text = d.Day.ToString(), FontSize = Fs(13.5), FontWeight = FontWeights.Bold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 ToolTip = "오늘",
             };
@@ -620,8 +633,8 @@ internal sealed class CalendarWindow : Window
         {
             Width = Fs(24), Height = Fs(24), CornerRadius = new CornerRadius(Fs(12)), Background = B(_pal.Accent), Cursor = Cursors.Hand,
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
-            ToolTip = "이 날에 넣기", Margin = new Thickness(0, 0, -Fs(2), 0),
-            Child = new TextBlock { Text = "+", FontSize = Fs(16), FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, -Fs(2), 0, 0) },
+            ToolTip = "이 날에 넣기",
+            Child = new TextBlock { Text = "+", FontSize = Fs(16), FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
         };
         addBtn.MouseLeftButtonDown += (_, e) => e.Handled = true;
         addBtn.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenQuickAdd(d); };
@@ -667,7 +680,7 @@ internal sealed class CalendarWindow : Window
             line = new Border
             {
                 Background = hl ? Theme.Brush(Palette.HighlighterHex(e.Highlight)) : B(Pastel(e.Color, 0.20)),
-                CornerRadius = new CornerRadius(Fs(6)), Padding = new Thickness(Fs(6), 0, Fs(5), Fs(1)), Margin = new Thickness(-Fs(2), 0, 0, Fs(2)),
+                CornerRadius = new CornerRadius(Fs(6)), Padding = new Thickness(Fs(6), 0, Fs(5), Fs(1)), Margin = new Thickness(0, 0, 0, Fs(2)),
                 Child = row,
             };
         }

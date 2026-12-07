@@ -131,8 +131,10 @@ internal static class Theme
     /// </summary>
     public static UIElement SoftShadow(UIElement child, double radius, bool dark = false)
     {
+        // 음수 여백 없이: 내용을 안쪽(10,8,10,12)에 두고 그림자 테두리를 그 바깥으로 조금씩 넓힘
         var g = new Grid();
         double[] alphas = dark ? new[] { 0.10, 0.07, 0.04 } : new[] { 0.045, 0.03, 0.018 };
+        var inner = new Thickness(10, 8, 10, 12);
         for (int i = 0; i < alphas.Length; i++)
         {
             double grow = (i + 1) * 2.0;
@@ -140,10 +142,11 @@ internal static class Theme
             {
                 CornerRadius = new CornerRadius(radius + grow),
                 Background = Brush(Colors.Black, alphas[i]),
-                Margin = new Thickness(-grow, -grow + 2, -grow, -grow - 3),
+                Margin = new Thickness(inner.Left - grow, inner.Top - grow + 2, inner.Right - grow, inner.Bottom - grow - 3),
                 IsHitTestVisible = false,
             });
         }
+        if (child is FrameworkElement fe) fe.Margin = inner;
         g.Children.Add(child);
         return g;
     }

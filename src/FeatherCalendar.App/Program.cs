@@ -149,6 +149,10 @@ internal static class Smoke
                 info = app.Dispatcher.Invoke(() =>
                 {
                     var sb = new StringBuilder();
+                    sb.AppendLine($"달력 그리기 {CalendarWindow.RenderCount}번 · 달력 창 크기 알림 {CalendarWindow.SizeChangedCount}번");
+                    var c0 = Application.Current.Windows.OfType<CalendarWindow>().FirstOrDefault();
+                    if (c0 != null) sb.AppendLine($"달력 창 크기 {c0.ActualWidth}×{c0.ActualHeight} · Width={c0.Width} Height={c0.Height} · SizeToContent={c0.SizeToContent}");
+                    sb.AppendLine("마지막으로 그리게 한 곳:\n" + CalendarWindow.LastRenderCaller);
                     sb.AppendLine($"배치 횟수 {layoutPasses} · 크기 바뀐 조각(많은 순):");
                     foreach (var kv in sizeCounts.OrderByDescending(k => k.Value).Take(12)) sb.AppendLine($"  {kv.Value} × {kv.Key}");
                     foreach (Window w in Application.Current.Windows)
