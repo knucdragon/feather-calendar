@@ -130,7 +130,13 @@ internal static class Smoke
         var log = new StringBuilder();
         int code = 0;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.DispatcherUnhandledException += (_, e) => { log.AppendLine("UI 오류: " + e.Exception); code = 2; e.Handled = true; };
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            log.AppendLine("UI 오류: " + e.Exception);
+            try { File.AppendAllText(Path.Combine(outDir, "smoke.log"), "UI 오류: " + e.Exception + Environment.NewLine); } catch { }
+            code = 2;
+            e.Handled = true;
+        };
         app.Startup += (_, _) =>
         {
             try

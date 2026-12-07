@@ -104,6 +104,19 @@ Eq("monthly-nth", RecurrencePresets.KeyOf(new Recurrence { Kind = RepeatKind.Mon
 Eq(-1, RecurrencePresets.NthOf(D(2026, 12, 29)), "다섯째 주는 '마지막'");
 Eq("RRULE:FREQ=MONTHLY;BYMONTHDAY=31", FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Monthly, MonthDay = 31 }, D(2026, 12, 31)), "구글 반복: 매월 31일");
 
+// ───────────── 기기 설정 저장 ─────────────
+Section("기기 설정 저장");
+{
+    var sdir = Path.Combine(Path.GetTempPath(), "fc-settings-" + Guid.NewGuid().ToString("N")[..8]);
+    Directory.CreateDirectory(sdir);
+    var st = new DeviceSettings { SyncEnabled = true };
+    st.Notes["n1"] = new NotePlacement();
+    st.Save(sdir);
+    var back = DeviceSettings.Load(sdir);
+    Check(back.SyncEnabled && double.IsNaN(back.MiniX) && double.IsNaN(back.Notes["n1"].X), "정하지 않은 위치(NaN)가 있어도 설정이 저장·읽힘");
+    Directory.Delete(sdir, true);
+}
+
 // ───────────── 표시글 ─────────────
 Section("깃털 표시글(형광펜·체크)");
 var mk = "[ ] 보고서 {h:yellow}꼭{/h} 쓰기\n[x] {b}굵게{/b} {{괄호}\n평범";

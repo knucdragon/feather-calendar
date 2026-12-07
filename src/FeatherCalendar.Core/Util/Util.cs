@@ -30,6 +30,8 @@ public static class Json
             AllowOutOfOrderMetadataProperties = true,
             WriteIndented = indent,
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+            // 설정의 '아직 안 정한 위치'(NaN)도 저장·읽기 되게 (항목 자료에는 쓰지 않음)
+            NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         };
         o.Converters.Add(new JsonStringEnumConverter());
         return o;
