@@ -184,6 +184,11 @@ internal sealed class TodoEditorWindow : FeatherWindow
 
     private void Save()
     {
+        if (_hasTime.IsChecked == true && EventEditorWindow.ParseTime(_time.Text) == null)
+        {
+            Ask.Info(this, "알림 시각을 알아보지 못했어요", "예: 09:30, 14:00, 오후 3시");
+            return;
+        }
         var t = _item != null ? (TodoItem)_item.Clone() : new TodoItem();
         t.Title = _title.Text.Trim().Length == 0 ? "할 일" : _title.Text.Trim();
         t.Date = _hasDate.IsChecked == true ? _date.Value : null;

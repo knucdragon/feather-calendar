@@ -203,17 +203,34 @@ public sealed class DataStore
                 hist = _pendingHistory.ToList();
                 _pendingHistory.Clear();
             }
-            // 파일 쓰기도 잠금 안에서 (순서가 뒤바뀌지 않게)
-            if (itemsJson != null) SafeFile.WriteAllText(ItemsPath, itemsJson);
-            if (metaJson != null) SafeFile.WriteAllText(MetaPath, metaJson);
-            if (hist != null)
+            // 파일 쓰기도 잠금 안에서 (순서가 뒤바뀌지 않게).
+            // 백신·클라우드 동기화 프로그램이 파일을 잠깐 잡고 있으면 쓰기가 실패할 수 있음 → 프로그램이 꺼지지 않게 잡고 잠시 뒤 다시 씀
+            try
             {
-                var sb = new StringBuilder();
-                foreach (var h in hist) sb.Append(JsonSerializer.Serialize(h, Json.Options)).Append('\n');
-                File.AppendAllText(HistoryPath, sb.ToString(), new UTF8Encoding(false));
+                if (itemsJson != null) { SafeFile.WriteAllText(ItemsPath, itemsJson); itemsJson = null; }
+                if (metaJson != null) { SafeFile.WriteAllText(MetaPath, metaJson); metaJson = null; }
+                if (hist != null)
+                {
+                    var sb = new StringBuilder();
+                    foreach (var h in hist) sb.Append(JsonSerializer.Serialize(h, Json.Options)).Append('\n');
+                    File.AppendAllText(HistoryPath, sb.ToString(), new UTF8Encoding(false));
+                    hist = null;
+                }
+                LastSaveError = null;
+            }
+            catch (Exception ex)
+            {
+                LastSaveError = ex.Message;
+                if (itemsJson != null) _pendingItems = true;
+                if (metaJson != null) _pendingMeta = true;
+                if (hist != null) _pendingHistory.InsertRange(0, hist);
+                _saveTimer?.Change(5000, Timeout.Infinite);
             }
         }
     }
+
+    /// <summary>마지막 저장 실패 이유 (성공하면 비움)</summary>
+    public string? LastSaveError { get; private set; }
 
     /// <summary>하루 한 번 백업 (14개 보관)</summary>
     public void DailyBackup()

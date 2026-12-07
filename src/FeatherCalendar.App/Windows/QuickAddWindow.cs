@@ -74,6 +74,7 @@ internal sealed class QuickAddWindow : Window
         foreach (var c in host.Store.Live<CategoryItem>().OrderBy(c => c.Order)) targets.Add(new Opt { Label = $"{c.Name} · 내 일정", Value = "cat:" + c.Id, Dot = Theme.Brush(c.Color) });
         foreach (var (acc, cal) in host.Google.WritableCalendars()) targets.Add(new Opt { Label = $"{cal.Name} · 구글", Value = $"g:{acc.Email}|{cal.Id}", Dot = Theme.Brush(cal.Color) });
         var def = host.Settings.QuickAddTarget ?? host.Settings.LastEventTarget ?? "cat:" + host.Settings.DefaultCategoryId;
+        if (targets.Count == 0) targets.Add(new Opt { Label = "개인 · 내 일정", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
         if (!targets.Any(t => (string?)t.Value == def)) def = (string)targets.First().Value!;
         _target = U.OptCombo(targets, def, "PillCombo");
         _target.MinWidth = 190;

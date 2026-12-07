@@ -52,6 +52,8 @@ public sealed class GoogleService
     private readonly Dictionary<string, (string Token, DateTime Exp)> _tokens = new();
     private GoogleCache _cache;
     private Timer? _saveTimer;
+    /// <summary>임시 키 → 구글에 올라가 새로 받은 일정 (만들기를 부른 쪽이 결과를 찾을 수 있게)</summary>
+    private readonly Dictionary<string, GoogleEvent> _createdFromTemp = new();
 
     public GoogleService(HttpClient http, DeviceSettings settings, Action saveSettings, ISecretProtector protector,
         string dataDir, GoogleClientConfig config)
@@ -306,7 +308,11 @@ public sealed class GoogleService
         ScheduleSave();
         Changed?.Invoke();
         await FlushOutboxAsync(ct);
-        lock (_gate) return _cache.Events.Values.FirstOrDefault(e => e.Key == temp.Key) ?? temp;
+        // 올라갔으면 임시 일정은 지워지고 새 키로 바뀌므로, 바뀐 일정을 돌려줌 (그래야 형광펜·메모·마감을 바로 달 수 있음)
+        lock (_gate)
+            return _cache.Events.TryGetValue(temp.Key, out var still) ? still
+                : _createdFromTemp.TryGetValue(temp.Key, out var made) ? made
+                : temp;
     }
 
     public async Task UpdateAsync(GoogleEvent ev, GoogleEventDraft draft, bool includeRecurrence, CancellationToken ct)
@@ -384,7 +390,15 @@ public sealed class GoogleService
                             lock (_gate)
                             {
                                 if (op.TempKey != null) _cache.Events.Remove(op.TempKey);
-                                if (created != null) _cache.Events[created.Key] = created;
+                                if (created != null)
+                                {
+                                    _cache.Events[created.Key] = created;
+                                    if (op.TempKey != null)
+                                    {
+                                        if (_createdFromTemp.Count > 64) _createdFromTemp.Clear();
+                                        _createdFromTemp[op.TempKey] = created;
+                                    }
+                                }
                             }
                             break;
                         case "patch":
@@ -402,29 +416,21 @@ public sealed class GoogleService
                 catch (GoogleApiException ex) when (!ex.Retryable && (int)ex.Status is 400 or 403 or 404 or 410)
                 {
                     // 다시 해도 안 되는 작업은 버림 (권한 없음, 이미 지워짐 등)
-                    lock (_gate)
-                    {
-                        _cache.Outbox.Remove(op);
-                        if (op.TempKey != null) _cache.Events.Remove(op.TempKey);
-                    }
-                    LastError = ex.Message;
-                    // 새로 만든 일정이 거절되면 내용을 잃지 않게 '내 일정'으로 넘겨 보관
-                    if (op.Op == "insert" && op.DraftJson != null)
-                    {
-                        try
-                        {
-                            var d = JsonSerializer.Deserialize<GoogleEventDraft>(op.DraftJson, Json.Options);
-                            if (d != null) InsertRejected?.Invoke(d, ex.Message);
-                        }
-                        catch { }
-                    }
-                    else Problem?.Invoke(ex.Message);
+                    Drop(op, ex.Message);
                     changed = true;
                 }
-                catch (Exception) when (!ct.IsCancellationRequested)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    lock (_gate) op.Attempts++;
-                    break; // 인터넷 문제 등 → 다음에 다시
+                    if (ex is GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized }) lock (_gate) _tokens.Remove(acc.Email);
+                    // 인터넷·응답 시간·사용량 제한·로그인 문제는 나중에 다시
+                    bool transient = ex is HttpRequestException or OperationCanceledException or TimeoutException or IOException or GoogleAuthException
+                        or GoogleApiException { Retryable: true } or GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized };
+                    int attempts;
+                    lock (_gate) attempts = ++op.Attempts;
+                    if (transient || attempts < 3) break;
+                    // 같은 까닭으로 세 번 넘게 안 되는 작업은 빼서, 뒤에 쌓인 작업까지 막히지 않게 (만들기는 '내 일정'으로 보관)
+                    Drop(op, ex.Message);
+                    changed = true;
                 }
             }
         }
@@ -437,6 +443,27 @@ public sealed class GoogleService
                 Changed?.Invoke();
             }
         }
+    }
+
+    /// <summary>올릴 수 없는 작업 빼기 — 새 일정이면 내용을 잃지 않게 넘겨줌</summary>
+    private void Drop(OutboxOp op, string reason)
+    {
+        lock (_gate)
+        {
+            _cache.Outbox.Remove(op);
+            if (op.TempKey != null) _cache.Events.Remove(op.TempKey);
+        }
+        LastError = reason;
+        if (op.Op == "insert" && op.DraftJson != null)
+        {
+            try
+            {
+                var d = JsonSerializer.Deserialize<GoogleEventDraft>(op.DraftJson, Json.Options);
+                if (d != null) InsertRejected?.Invoke(d, reason);
+            }
+            catch { }
+        }
+        else Problem?.Invoke(reason);
     }
 
     public static GoogleEventDraft DraftOf(GoogleEvent e) => new()

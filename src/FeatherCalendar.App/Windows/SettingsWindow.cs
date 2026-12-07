@@ -478,8 +478,17 @@ internal sealed class SettingsWindow : FeatherWindow
 
     private void DeleteCategory(CategoryItem c)
     {
+        var others = _host.Store.Live<CategoryItem>().Where(x => x.Id != c.Id).OrderBy(x => x.Order).ToList();
+        if (others.Count == 0) { Ask.Info(this, "분류는 하나 이상 있어야 해요", "새 일정·할 일을 넣을 곳이 필요해요. 다른 분류를 먼저 만든 뒤 지워 주세요.", Emo.Label); return; }
         if (!Ask.Confirm(this, Emo.Trash, $"'{c.Name}' 분류를 지울까요?", "이 분류의 일정·할 일·메모는 지워지지 않고 그대로 보여요.", "지우기", true)) return;
         _host.Store.Delete(c.Id);
+        // 기본 분류였으면 남은 분류로 바꿈 (지운 분류로 새 항목이 들어가지 않게)
+        bool changed = false;
+        if (S.DefaultCategoryId == c.Id) { S.DefaultCategoryId = others[0].Id; changed = true; }
+        if (S.HiddenCategoryIds.Remove(c.Id)) changed = true;
+        if (S.LastEventTarget == "cat:" + c.Id) { S.LastEventTarget = null; changed = true; }
+        if (S.QuickAddTarget == "cat:" + c.Id) { S.QuickAddTarget = null; changed = true; }
+        if (changed) Changed(false);
         Render("scope");
     }
 

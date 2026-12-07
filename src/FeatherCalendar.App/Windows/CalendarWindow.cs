@@ -52,10 +52,14 @@ internal sealed class CalendarWindow : Window
         {
             SizeChangedCount++;
             if (_placing) return;
-            // 크기가 실제로 달라졌을 때만 다시 그림 (같은 크기로 오는 알림에 다시 그리면 끝없이 돌 수 있음)
-            if (Math.Abs(e.NewSize.Width - _renderedSize.Width) < 1 && Math.Abs(e.NewSize.Height - _renderedSize.Height) < 1) return;
+            // 크기가 실제로 달라졌을 때만 다시 그림 (같은 크기로 오는 알림에 다시 그리면 끝없이 돌 수 있음).
+            // 작은 위젯은 높이가 내용에 맞춰 바뀌므로 너비만 봄 (그리고 나서 높이가 바뀌어 한 번 더 그리지 않게)
+            bool sameW = Math.Abs(e.NewSize.Width - _renderedSize.Width) < 1;
+            if (sameW && (Mode == WidgetMode.Mini || Math.Abs(e.NewSize.Height - _renderedSize.Height) < 1)) return;
             Render();
         };
+        // Alt+F4 등으로 바탕화면 달력이 닫혀 사라지지 않게 (모양을 바꿀 때·끝낼 때만 닫힘)
+        Closing += (_, e) => { if (ReferenceEquals(_host.Calendar, this) && !_host.ShuttingDown) e.Cancel = true; };
         DpiChanged += (_, e) =>
         {
             DpiChangedCount++;
@@ -269,11 +273,14 @@ internal sealed class CalendarWindow : Window
     /// <summary>화면 점검용: 몇 번 그렸는지·마지막으로 누가 불렀는지</summary>
     public static int RenderCount, SizeChangedCount;
     public static string? LastRenderCaller;
+    /// <summary>화면 점검(/smoke)에서만 켬 — 평소에는 호출 기록을 남기지 않음 (가볍게)</summary>
+    public static bool Diag;
 
     public void Render()
     {
         RenderCount++;
-        if (RenderCount % 50 == 1) LastRenderCaller = Environment.StackTrace;
+        if (Diag && RenderCount % 50 == 1) LastRenderCaller = Environment.StackTrace;
+        _syncSlots.Clear();
         try
         {
             var (from, to) = VisibleRange();
@@ -464,7 +471,7 @@ internal sealed class CalendarWindow : Window
         var privacy = Tool(Emo.Monkey, () => _host.SetPrivacy(!_host.Settings.PrivacyOn), Privacy ? $"가림 모드 끄기 ({s.Hotkeys.Privacy})" : $"가림 모드 — 회의·화면 공유 때 내용을 가려요 ({s.Hotkeys.Privacy})");
         if (Privacy) { privacy.Background = B(_pal.AccentSoft); privacy.BorderBrush = B(_pal.Accent); }
         tools.Children.Add(privacy);
-        tools.Children.Add(SyncButton(Fs(36)));
+        tools.Children.Add(SyncSlot(Fs(36)));
         var more = NavBtn("⋯", () => { }, "더 보기", Fs(36));
         more.Click += (_, _) => ShowMoreMenu(more);
         more.Margin = new Thickness(0);
@@ -517,6 +524,22 @@ internal sealed class CalendarWindow : Window
         var dd = d;
         chip.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenRef(dd.Ref, dd.Date, dd.Source == EntrySource.Google); };
         return chip;
+    }
+
+    private readonly List<(ContentControl Host, double Size)> _syncSlots = new();
+
+    /// <summary>동기화 단추 자리 — 상태가 바뀌면 달력 전체 대신 이 단추만 다시 그림</summary>
+    private FrameworkElement SyncSlot(double size)
+    {
+        var host = new ContentControl { Focusable = false, Content = SyncButton(size), VerticalAlignment = VerticalAlignment.Center };
+        _syncSlots.Add((host, size));
+        return host;
+    }
+
+    public void RefreshSync()
+    {
+        if (_syncSlots.Count == 0) { Render(); return; }
+        foreach (var (host, size) in _syncSlots) host.Content = SyncButton(size);
     }
 
     /// <summary>동기화 단추: 구름 그림 + 상태 점 (초록 됨 · 파랑 하는 중 · 주황 문제 · 회색 꺼짐)</summary>
@@ -649,8 +672,8 @@ internal sealed class CalendarWindow : Window
                 memo.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenDay(d); };
                 lines.Add(memo);
             }
-            foreach (var e in day.Events.Where(e => e.AllDay)) lines.Add(EventLine(e, ink, sub, Fs(12)));
-            foreach (var e in day.Events.Where(e => !e.AllDay)) lines.Add(EventLine(e, ink, sub, Fs(12)));
+            foreach (var e in day.Events.Where(e => e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12)));
+            foreach (var e in day.Events.Where(e => !e.AllDay)) lines.Add(EventLine(e, d, ink, sub, Fs(12)));
             foreach (var t in day.Todos) lines.Add(TodoLine(t, ink, sub, Fs(12)));
             if (lines.Count > capacity)
             {
@@ -707,7 +730,7 @@ internal sealed class CalendarWindow : Window
     }
 
     /// <summary>일정 한 줄 — 종일은 파스텔 알약, 시간 일정은 색 점 + 시각</summary>
-    private FrameworkElement EventLine(EventEntry e, Brush ink, Brush sub, double size)
+    private FrameworkElement EventLine(EventEntry e, DateOnly day, Brush ink, Brush sub, double size)
     {
         var text = new TextBlock { FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         var row = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
@@ -716,7 +739,7 @@ internal sealed class CalendarWindow : Window
         {
             bool hl = e.Highlight != null;
             AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
-            if (!e.AllDay) text.Inlines.Add(new Run(e.Start.ToString("HH:mm") + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
+            if (!e.AllDay) text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
             text.Inlines.Add(new Run(e.Title) { Foreground = hl ? Theme.Brush(Theme.Ink) : ink, FontWeight = FontWeights.Medium });
             row.Children.Add(text);
             line = new Border
@@ -733,13 +756,13 @@ internal sealed class CalendarWindow : Window
             DockPanel.SetDock(dot, Dock.Left);
             row.Children.Add(dot);
             AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
-            text.Inlines.Add(new Run(e.Start.ToString("HH:mm") + " ") { Foreground = sub, FontSize = size * 0.92 });
+            text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = sub, FontSize = size * 0.92 });
             text.Inlines.Add(new Run(e.Title) { Foreground = ink });
             row.Children.Add(text);
             line = row;
         }
         line.Cursor = Cursors.Hand;
-        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : $"{e.Start:HH:mm}~{e.End:HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}{(e.IsDeadline ? "\n마감" : "")}";
+        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : DateOnly.FromDateTime(e.Start) == DateOnly.FromDateTime(e.End) ? $"{e.Start:HH:mm}~{e.End:HH:mm}" : $"{e.Start:M/d HH:mm} ~ {e.End:M/d HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}{(e.IsDeadline ? "\n마감" : "")}";
         line.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; _host.OpenEntry(e); };
         line.MouseLeftButtonDown += (_, ev) => { if (ev.ClickCount >= 2) ev.Handled = true; };
         MakeDraggable(line, "ev|" + (e.Source == EntrySource.Google ? "g|" : "l|") + e.Ref + "|" + e.OccurrenceDate.ToString("yyyyMMdd"));
@@ -791,6 +814,14 @@ internal sealed class CalendarWindow : Window
         };
     }
 
+    /// <summary>src가 target 안(자기 자신 포함)에 있는지 — 글 덩이(Run)처럼 화면 조각이 아닌 것도 따라 올라감</summary>
+    private static bool Within(object? src, DependencyObject target)
+    {
+        for (var d = src as DependencyObject; d != null; d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d))
+            if (ReferenceEquals(d, target)) return true;
+        return false;
+    }
+
     private void HookCell(Border cell, DateOnly d)
     {
         cell.MouseLeftButtonDown += (_, e) =>
@@ -799,10 +830,23 @@ internal sealed class CalendarWindow : Window
             else if (Mode == WidgetMode.Mini) { _selected = d; Render(); }
         };
         cell.MouseRightButtonUp += (_, e) => { e.Handled = true; ShowCellMenu(cell, d); };
-        cell.DragEnter += (_, _) => { cell.BorderBrush = B(_pal.Accent); cell.BorderThickness = new Thickness(2); };
-        cell.DragLeave += (_, _) => { cell.BorderThickness = new Thickness(0); };
+        // 칸 안의 글·그림 사이를 옮겨 다닐 때도 DragLeave가 오므로, 바로 떼지 않고 잠깐 뒤에도 칸 위에 없을 때만 뗌 (깜빡임 방지).
+        // Esc로 끌기를 그만두면 DragOver가 더 오지 않으므로 테두리가 남지 않음
+        bool dragOver = false;
+        void Mark()
+        {
+            dragOver = true;
+            if (cell.BorderThickness.Left != 2) { cell.BorderBrush = B(_pal.Accent); cell.BorderThickness = new Thickness(2); }
+        }
+        cell.DragEnter += (_, _) => Mark();
+        cell.DragLeave += (_, _) =>
+        {
+            dragOver = false;
+            cell.Dispatcher.BeginInvoke(new Action(() => { if (!dragOver) cell.BorderThickness = new Thickness(0); }), System.Windows.Threading.DispatcherPriority.Background);
+        };
         cell.DragOver += (_, e) =>
         {
+            Mark();
             e.Effects = e.Data.GetDataPresent("feather-calendar") ? DragDropEffects.Move
                 : e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Link : DragDropEffects.None;
             e.Handled = true;
@@ -939,7 +983,7 @@ internal sealed class CalendarWindow : Window
                 Text = i == 0 ? "오늘" : i == 1 ? "내일" : d.ToString("M월 d일 (ddd)", Theme.Ko),
                 FontSize = Fs(11.5), FontWeight = FontWeights.SemiBold, Foreground = i == 0 ? B(_pal.Accent) : SubB, Margin = new Thickness(0, 8, 0, 3),
             });
-            foreach (var e in evs) { panel.Children.Add(EventLine(e, Ink, SubB, Fs(13))); shown++; }
+            foreach (var e in evs) { panel.Children.Add(EventLine(e, d, Ink, SubB, Fs(13))); shown++; }
         }
         if (shown == 0)
         {
@@ -1015,7 +1059,7 @@ internal sealed class CalendarWindow : Window
         tools.Children.Add(NavBtn("‹", () => Shift(-1), "지난달", Fs(28)));
         tools.Children.Add(NavBtn("›", () => Shift(1), "다음 달", Fs(28)));
         tools.Children.Add(U.IconBtn(Emo.Search, () => _host.OpenSearch(), $"검색 ({s.Hotkeys.Search})", Fs(28), Fs(15), B(_pal.Btn), B(_pal.BtnLine)));
-        tools.Children.Add(SyncButton(Fs(28)));
+        tools.Children.Add(SyncSlot(Fs(28)));
         var more = NavBtn("⋯", () => { }, "더 보기", Fs(28));
         more.Click += (_, _) => ShowMoreMenu(more);
         more.Margin = new Thickness(0);
@@ -1025,15 +1069,16 @@ internal sealed class CalendarWindow : Window
         var title = new TextBlock { FontFamily = Theme.Title, FontWeight = FontWeights.ExtraBold, Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand, ToolTip = "오늘로" };
         title.Inlines.Add(new Run($"{_month.Month}월") { FontSize = Fs(23) });
         title.Inlines.Add(new Run($" {_month.Year}") { FontSize = Fs(12.5), FontFamily = Theme.Body, FontWeight = FontWeights.SemiBold, Foreground = SubB });
-        title.MouseLeftButtonUp += (_, e) => { e.Handled = true; GoToday(); };
         head.Children.Add(title);
         head.MouseLeftButtonDown += (_, e) =>
         {
-            if (e.ClickCount == 1 && e.OriginalSource is not Button)
-            {
-                try { DragMove(); } catch { }
-                SaveMiniPosition();
-            }
+            if (e.ClickCount != 1 || e.OriginalSource is Button) return;
+            // 끌기(DragMove)가 마우스 떼기를 먹어 버리므로, 제자리에서 뗐고 제목 위였으면 '오늘로'
+            bool onTitle = Within(e.OriginalSource, title);
+            double l = Left, t = Top;
+            try { DragMove(); } catch { }
+            if (Math.Abs(Left - l) < 1 && Math.Abs(Top - t) < 1) { if (onTitle) GoToday(); }
+            else SaveMiniPosition();
         };
         stack.Children.Add(head);
 
@@ -1092,8 +1137,8 @@ internal sealed class CalendarWindow : Window
                 memo.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenDay(selDate); };
                 list.Children.Add(memo);
             }
-            foreach (var e in sel.Events.Where(e => e.AllDay)) list.Children.Add(EventLine(e, Ink, SubB, Fs(13)));
-            foreach (var e in sel.Events.Where(e => !e.AllDay)) list.Children.Add(EventLine(e, Ink, SubB, Fs(13)));
+            foreach (var e in sel.Events.Where(e => e.AllDay)) list.Children.Add(EventLine(e, selDate, Ink, SubB, Fs(13)));
+            foreach (var e in sel.Events.Where(e => !e.AllDay)) list.Children.Add(EventLine(e, selDate, Ink, SubB, Fs(13)));
             foreach (var t in sel.Todos) list.Children.Add(TodoLine(t, Ink, SubB, Fs(13)));
         }
         if (list.Children.Count == 0)
@@ -1150,7 +1195,7 @@ internal sealed class CalendarWindow : Window
             if (day.Memo != null && colors.Count < 3) dots.Children.Add(new Ellipse { Width = Fs(5), Height = Fs(5), Fill = B(_pal.Faint), Margin = new Thickness(1, 0, 1, 0) });
             var tip = new List<string>();
             if (day.HolidayName != null) tip.Add(day.HolidayName);
-            tip.AddRange(day.Events.Take(6).Select(e => (e.AllDay ? "" : e.Start.ToString("HH:mm ")) + e.Title));
+            tip.AddRange(day.Events.Take(6).Select(e => (e.AllDay ? "" : e.TimeOn(d) + " ") + e.Title));
             tip.AddRange(day.Todos.Take(4).Select(t => (t.Done ? "✓ " : "○ ") + t.Item.Title));
             if (tip.Count > 0) cell.ToolTip = string.Join("\n", tip);
         }

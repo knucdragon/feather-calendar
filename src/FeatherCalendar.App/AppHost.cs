@@ -61,7 +61,7 @@ internal sealed class AppHost
             {
                 Title = draft.Summary, Start = draft.Start, End = draft.End, AllDay = draft.AllDay, Location = draft.Location,
                 Recurrence = draft.Recurrence, CategoryId = Settings.DefaultCategoryId,
-                Reminders = draft.Reminders ?? (draft.AllDay ? new List<int>() : new List<int> { Math.Max(0, Settings.DefaultEventReminder) }),
+                Reminders = draft.Reminders ?? (draft.AllDay || Settings.DefaultEventReminder < 0 ? new List<int>() : new List<int> { Settings.DefaultEventReminder }),
                 Note = string.IsNullOrWhiteSpace(draft.Description) ? null : Markup.FromPlain(draft.Description),
             };
             Store.Save(ev);
@@ -131,7 +131,7 @@ internal sealed class AppHost
         _hotkeys = new HotkeyManager();
         var failed = ApplyHotkeys();
         Sync.Start();
-        Sync.StateChanged += () => Calendar?.Render();
+        Sync.StateChanged += () => Calendar?.RefreshSync();
         Reminders.Start();
         _clockTimer.Start();
         ApplyStartup();
@@ -152,8 +152,12 @@ internal sealed class AppHost
         if (showToday) Calendar.GoToday();
     }
 
+    /// <summary>끝내는 중(끝내기·윈도 로그오프) — 이때 닫히는 창은 숨기기로 바꾸지 않음</summary>
+    public bool ShuttingDown { get; set; }
+
     public void Quit()
     {
+        ShuttingDown = true;
         try
         {
             Notes.CloseAll();

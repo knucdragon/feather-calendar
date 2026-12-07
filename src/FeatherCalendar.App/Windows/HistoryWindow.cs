@@ -21,16 +21,18 @@ internal sealed class HistoryWindow : FeatherWindow
         root.Children.Add(_tabs);
         root.Children.Add(new ScrollViewer { Content = _list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         SetBody(root, false, new Thickness(20, 4, 20, 10));
-        var undo = U.Btn(Emo.Return, "마지막으로 한 일 되돌리기", () =>
-        {
-            var msg = _host.Store.Undo();
-            _host.Toast(msg ?? "되돌릴 것이 없어요", "", null);
-            Render();
-        }, null, "Ctrl+Z");
+        var undo = U.Btn(Emo.Return, "마지막으로 한 일 되돌리기", Undo, null, "Ctrl+Z");
         SetFooter(new UIElement[] { undo }, new UIElement[] { U.Btn("닫기", Close, "Primary") });
         host.DataChanged += Render;
         Closed += (_, _) => host.DataChanged -= Render;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { _host.Store.Undo(); e.Handled = true; } };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; Undo(); } };
+        Render();
+    }
+
+    private void Undo()
+    {
+        var msg = _host.Store.Undo();
+        _host.Toast(msg ?? "되돌릴 것이 없어요", "", null);
         Render();
     }
 

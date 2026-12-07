@@ -184,7 +184,7 @@ internal sealed class DayEditorWindow : FeatherWindow
                 var bar = new Border { Width = 4, CornerRadius = new CornerRadius(2), Background = Theme.Brush(e.Color), Margin = new Thickness(0, 1, 10, 1) };
                 DockPanel.SetDock(bar, Dock.Left);
                 dock.Children.Add(bar);
-                var time = new TextBlock { Text = e.AllDay ? "종일" : $"{e.Start:HH:mm}\n{e.End:HH:mm}", FontSize = 12, Foreground = Theme.Brush(Theme.Sub), Width = 44, VerticalAlignment = VerticalAlignment.Center, LineHeight = 16 };
+                var time = new TextBlock { Text = TimeText(e), FontSize = 12, Foreground = Theme.Brush(Theme.Sub), Width = 48, VerticalAlignment = VerticalAlignment.Center, LineHeight = 16 };
                 DockPanel.SetDock(time, Dock.Left);
                 dock.Children.Add(time);
                 var t = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
@@ -248,13 +248,33 @@ internal sealed class DayEditorWindow : FeatherWindow
                     link.Click += (_, _) => AppHost.OpenUrl(path);
                     text.Inlines.Add(link);
                 }
-                text.MouseLeftButtonUp += (_, e) => { if (e.OriginalSource is not Hyperlink) _host.OpenTodo(tt.Item, tt.ShownOn); };
+                // 파일 글자(Hyperlink 안의 Run)를 누른 것이면 파일만 열고 편집 창은 열지 않음
+                text.MouseLeftButtonUp += (_, e) => { if (!InLink(e.OriginalSource)) _host.OpenTodo(tt.Item, tt.ShownOn); };
                 dock.Children.Add(text);
                 row.Child = dock;
                 row.MouseEnter += (_, _) => { row.Background = Theme.Brush(Theme.Hover); edit.Opacity = 1; };
                 row.MouseLeave += (_, _) => { row.Background = Brushes.Transparent; edit.Opacity = 0.35; };
                 _todos.Children.Add(row);
             }
+    }
+
+    /// <summary>시작·끝 시각 두 줄 — 며칠에 걸친 일정은 이 날 기준으로 (앞날부터 이어지면 '이어서', 다음 날로 넘어가면 '다음 날')</summary>
+    private string TimeText(EventEntry e)
+    {
+        if (e.AllDay) return "종일";
+        var dayStart = _date.ToDateTime(TimeOnly.MinValue);
+        var dayEnd = dayStart.AddDays(1);
+        if (e.Start <= dayStart && e.End >= dayEnd) return "종일";
+        var a = e.Start < dayStart ? "이어서" : e.Start.ToString("HH:mm");
+        var b = e.End > dayEnd ? "다음 날" : e.End == dayEnd ? "24:00" : e.End.ToString("HH:mm");
+        return a + "\n" + b;
+    }
+
+    private static bool InLink(object? src)
+    {
+        for (var d = src as DependencyObject; d != null && d is not TextBlock; d = LogicalTreeHelper.GetParent(d))
+            if (d is Hyperlink) return true;
+        return false;
     }
 
     private static FrameworkElement EmptyLine(string emoji, string text)

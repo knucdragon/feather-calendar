@@ -47,7 +47,7 @@ internal static class Program
             host.Start(showToday: !args.Contains("/startup"));
             StartPipeServer(host);
         };
-        app.SessionEnding += (_, _) => { host.Store.Flush(); host.SaveSettings(); };
+        app.SessionEnding += (_, _) => { host.ShuttingDown = true; host.Store.Flush(); host.SaveSettings(); };
         app.Exit += (_, _) => { host.Store.Flush(); host.Google.Flush(); };
         app.Run();
         return 0;
@@ -124,6 +124,7 @@ internal static class Smoke
     public static int Run(string outDir)
     {
         Program.UseKorean();
+        CalendarWindow.Diag = true;
         Directory.CreateDirectory(outDir);
         var dataDir = Path.Combine(outDir, "data");
         if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);

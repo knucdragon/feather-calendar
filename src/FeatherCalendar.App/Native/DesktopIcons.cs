@@ -70,6 +70,7 @@ internal static class DesktopIcons
     {
         var list = new List<Win32.RECT>();
         object? shellWindows = null;
+        var com = new List<object?>(); // 다 쓴 셸 개체는 놓아줌 (자리를 잡을 때마다 쌓이지 않게)
         try
         {
             var type = Type.GetTypeFromCLSID(ClsidShellWindows);
@@ -79,11 +80,16 @@ internal static class DesktopIcons
             object loc = 0; // CSIDL_DESKTOP
             object root = null!;
             var disp = sw.FindWindowSW(ref loc, ref root, 8 /* SWC_DESKTOP */, out _, 1 /* SWFO_NEEDDISPATCH */);
+            com.Add(disp);
             if (disp is not IServiceProvider sp) return list;
             var sid = SidTopLevelBrowser;
             var iid = IidShellBrowser;
-            if (sp.QueryService(ref sid, ref iid, out var browserObj) != 0 || browserObj is not IShellBrowser browser) return list;
-            if (browser.QueryActiveShellView(out var viewObj) != 0 || viewObj is not IFolderView view) return list;
+            if (sp.QueryService(ref sid, ref iid, out var browserObj) != 0) return list;
+            com.Add(browserObj);
+            if (browserObj is not IShellBrowser browser) return list;
+            if (browser.QueryActiveShellView(out var viewObj) != 0) return list;
+            com.Add(viewObj);
+            if (viewObj is not IFolderView view) return list;
             if (view.ItemCount(2 /* SVGIO_ALLVIEW */, out int count) != 0) return list;
             view.GetSpacing(out var spacing);
             int w = Math.Max(48, spacing.X), h = Math.Max(48, spacing.Y);
@@ -108,7 +114,9 @@ internal static class DesktopIcons
         }
         finally
         {
-            if (shellWindows != null && Marshal.IsComObject(shellWindows)) Marshal.ReleaseComObject(shellWindows);
+            com.Add(shellWindows);
+            foreach (var o in com)
+                if (o != null && Marshal.IsComObject(o)) { try { Marshal.ReleaseComObject(o); } catch { } }
         }
         return list;
     }

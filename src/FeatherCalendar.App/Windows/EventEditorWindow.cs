@@ -106,6 +106,7 @@ internal sealed class EventEditorWindow : FeatherWindow
             var cal = host.Google.CalendarOf(google.Account, google.CalendarId);
             targets.Add(new Opt { Label = $"{cal?.Name ?? google.CalendarId} · 구글", Value = current, Dot = Theme.Brush(cal?.Color ?? "#4285F4") });
         }
+        if (targets.Count == 0) targets.Add(new Opt { Label = "개인 · 내 일정", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
         if (!targets.Any(t => (string?)t.Value == current)) current = (string)targets.First().Value!;
         _target = U.OptCombo(targets, current, "PillCombo");
         _target.HorizontalAlignment = HorizontalAlignment.Left;
@@ -498,8 +499,11 @@ internal sealed class EventEditorWindow : FeatherWindow
         return m < 0 ? new List<int>() : new List<int> { m };
     }
 
+    private bool _saving;
+
     private void Save()
     {
+        if (_saving) return; // 구글에 올리는 동안 Enter를 또 눌러 두 번 저장되지 않게
         var times = ReadTimes();
         if (times == null) { Ask.Info(this, "시각을 알아보지 못했어요", "예: 09:30, 14:00, 오후 3시"); return; }
         var title = _title.Text.Trim();
@@ -598,6 +602,8 @@ internal sealed class EventEditorWindow : FeatherWindow
 
     private async void SaveGoogleExisting(string title, DateTime start, DateTime end, bool allDay, Recurrence? rec, string note)
     {
+        _saving = true;
+        IsEnabled = false;
         var g = _google!;
         SaveAnnotation(g.Key, title, start, note);
         if (g.CanEdit)
@@ -616,6 +622,8 @@ internal sealed class EventEditorWindow : FeatherWindow
         var calId = target[(bar + 1)..];
         _host.Settings.LastEventTarget = "g:" + target;
         _host.SaveSettings();
+        _saving = true;
+        IsEnabled = false;
         try
         {
             var created = await _host.Google.CreateAsync(account, calId, Draft(title, start, end, allDay, rec), CancellationToken.None);
@@ -627,6 +635,8 @@ internal sealed class EventEditorWindow : FeatherWindow
         }
         catch (Exception ex)
         {
+            _saving = false;
+            IsEnabled = true;
             Ask.Info(this, "구글에 넣지 못했어요", ex.Message, Emo.Warn);
             return;
         }

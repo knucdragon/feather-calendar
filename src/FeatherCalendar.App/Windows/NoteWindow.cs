@@ -19,6 +19,9 @@ internal sealed class NoteWindow : Window
 
     public string NoteId => _note.Id;
 
+    /// <summary>관리자가 닫을 때만 true — 그 밖의 닫기(Alt+F4 등)는 숨기기로 바꿈 (닫힌 창을 다시 보이려다 오류가 나지 않게)</summary>
+    public bool AllowClose { get; set; }
+
     public NoteWindow(AppHost host, NoteItem note)
     {
         _host = host;
@@ -119,7 +122,13 @@ internal sealed class NoteWindow : Window
         SourceInitialized += (_, _) => DesktopPinner.Pin(this, noActivate: false);
         SizeChanged += (_, _) => { if (IsLoaded) SavePlacementSoon(); };
         LocationChanged += (_, _) => { if (IsLoaded) SavePlacementSoon(); };
-        Closing += (_, _) => { if (_dirty) SaveText(); };
+        Closing += (_, e) =>
+        {
+            if (_dirty) SaveText();
+            if (AllowClose || _host.ShuttingDown) return;
+            e.Cancel = true;
+            Dispatcher.BeginInvoke(new Action(HideNote));
+        };
         if (place.Collapsed) Dispatcher.BeginInvoke(new Action(() => ApplyCollapse(true)));
         ApplyPrivacy(host.PrivacyActive);
     }
@@ -261,7 +270,7 @@ internal sealed class NoteManager
             : new Dictionary<string, NoteItem>();
         foreach (var id in _windows.Keys.Where(id => !notes.ContainsKey(id)).ToList())
         {
-            _windows[id].Close();
+            CloseWindow(_windows[id]);
             _windows.Remove(id);
         }
         foreach (var n in notes.Values)
@@ -303,8 +312,14 @@ internal sealed class NoteManager
 
     public void Recreate(string id)
     {
-        if (_windows.TryGetValue(id, out var w)) { w.Close(); _windows.Remove(id); }
+        if (_windows.TryGetValue(id, out var w)) { CloseWindow(w); _windows.Remove(id); }
         Sync();
+    }
+
+    private static void CloseWindow(NoteWindow w)
+    {
+        w.AllowClose = true;
+        try { w.Close(); } catch (Exception ex) { Diagnostics.Log("note close: " + ex.Message); }
     }
 
     public void ApplyPrivacy(bool on)
@@ -314,7 +329,7 @@ internal sealed class NoteManager
 
     public void CloseAll()
     {
-        foreach (var w in _windows.Values.ToList()) w.Close();
+        foreach (var w in _windows.Values.ToList()) CloseWindow(w);
         _windows.Clear();
     }
 }

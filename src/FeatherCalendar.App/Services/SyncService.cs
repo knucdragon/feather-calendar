@@ -124,6 +124,7 @@ internal sealed class SyncService : IDisposable
             SetState(SyncState.Syncing);
             var report = await engine.SyncOnceAsync(ct);
             if (report == null) return;
+            if (_failures > 0) _timer?.Change(45_000, 45_000); // 실패 뒤 늘렸던 간격을 되돌림
             _failures = 0;
             var finished = DateTime.UtcNow;
             // 설정은 화면 스레드에서만 고쳐 저장 (동시에 고치다 저장이 깨지지 않게)
@@ -135,16 +136,17 @@ internal sealed class SyncService : IDisposable
                     () => _host.OpenHistory(0))));
             if (report.Unreadable > 0) Diagnostics.Log($"sync: 읽지 못한 항목 {report.Unreadable}건");
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { } // 끄거나 코드를 바꿔서 멈춘 것
         catch (Exception ex)
         {
             _failures++;
             Diagnostics.Log("sync: " + ex.Message);
-            var msg = ex is HttpRequestException ? "인터넷 연결을 확인해 주세요" : ex.Message;
+            // 응답 시간 초과(TaskCanceledException)도 연결 문제로 봄 — 그냥 두면 '맞추는 중'에 멈춰 보임
+            var msg = ex is HttpRequestException or OperationCanceledException ? "인터넷 연결을 확인해 주세요" : ex.Message;
             SetState(SyncState.Error, msg);
-            // 계속 실패하면 간격을 늘림 (최대 10분)
+            // 계속 실패하면 간격을 늘림 (최대 10분, 다음 번 주기도 같이 늘림)
             var wait = Math.Min(600_000, 45_000 * (1 << Math.Min(_failures - 1, 4)));
-            _timer?.Change(wait, 45_000);
+            _timer?.Change(wait, wait);
         }
     }
 

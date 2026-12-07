@@ -81,7 +81,11 @@ public static class GoogleOAuth
                 using (client)
                 {
                     var stream = client.GetStream();
-                    var head = await ReadHeadAsync(stream, limit.Token);
+                    string head;
+                    // 브라우저가 미리 열어 두고 아무것도 보내지 않는 연결(예비 연결)이면 건너뛰고 다음 연결을 기다림
+                    try { head = await ReadHeadAsync(stream, limit.Token); }
+                    catch (Exception) when (!limit.IsCancellationRequested) { continue; }
+                    if (string.IsNullOrWhiteSpace(head)) continue;
                     var target = head.Split(' ').ElementAtOrDefault(1) ?? "/";
                     int qi = target.IndexOf('?');
                     var q = qi >= 0 ? ParseQuery(target[qi..]) : new Dictionary<string, string>();
@@ -130,7 +134,7 @@ public static class GoogleOAuth
         while (all.Count < 32 * 1024)
         {
             using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            t.CancelAfter(TimeSpan.FromSeconds(10));
+            t.CancelAfter(TimeSpan.FromSeconds(4));
             int n = await stream.ReadAsync(buf, t.Token);
             if (n <= 0) break;
             all.AddRange(buf.AsSpan(0, n).ToArray());

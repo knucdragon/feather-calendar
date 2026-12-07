@@ -63,8 +63,11 @@ internal sealed class HotkeyManager : IDisposable
                     break;
             }
         }
-        return key != Key.None && mods != 0;
+        return key != Key.None && mods != 0 && !ShiftOnlyTyping(mods == MOD_SHIFT, key);
     }
+
+    /// <summary>Shift만 누른 글자 키(Shift+A 등)는 어디서든 대문자를 못 치게 되므로 받지 않음 (F1~F24는 괜찮음)</summary>
+    private static bool ShiftOnlyTyping(bool shiftOnly, Key key) => shiftOnly && key is not (>= Key.F1 and <= Key.F24);
 
     /// <summary>키 입력을 "Ctrl+Alt+A" 글로</summary>
     public static string? Format(ModifierKeys mods, Key key)
@@ -72,6 +75,7 @@ internal sealed class HotkeyManager : IDisposable
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin or Key.System)
             return null;
         if (mods == ModifierKeys.None) return null;
+        if (ShiftOnlyTyping(mods == ModifierKeys.Shift, key)) return null;
         var parts = new List<string>();
         if (mods.HasFlag(ModifierKeys.Control)) parts.Add("Ctrl");
         if (mods.HasFlag(ModifierKeys.Alt)) parts.Add("Alt");

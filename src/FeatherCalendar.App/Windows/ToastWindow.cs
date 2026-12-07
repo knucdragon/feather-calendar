@@ -119,7 +119,12 @@ internal sealed class ToastWindow : Window
     {
         var w = new ToastWindow(title, body, onClick, actions ?? Array.Empty<ToastAction>(), seconds, emoji);
         Open.Add(w);
-        while (Open.Count > 4) Open[0].Close();
+        while (Open.Count > 4)
+        {
+            var old = Open[0];
+            Open.RemoveAt(0);
+            try { old.Close(); } catch (Exception ex) { Diagnostics.Log("toast: " + ex.Message); }
+        }
         w.Show();
         if (sound) { try { SystemSounds.Asterisk.Play(); } catch { } }
     }

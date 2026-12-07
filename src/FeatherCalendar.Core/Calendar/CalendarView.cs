@@ -33,6 +33,14 @@ public sealed class EventEntry
 
     public bool IsTimed => !AllDay;
     public string TimeLabel => AllDay ? "종일" : Start.ToString("HH:mm");
+
+    /// <summary>그날 칸에 보일 시각 — 며칠에 걸친 일정은 둘째 날부터 "~끝 시각" 또는 "종일"</summary>
+    public string TimeOn(DateOnly day)
+    {
+        if (AllDay) return "종일";
+        if (DateOnly.FromDateTime(Start) >= day) return Start.ToString("HH:mm");
+        return DateOnly.FromDateTime(End) == day && End.TimeOfDay > TimeSpan.Zero ? "~" + End.ToString("HH:mm") : "종일";
+    }
 }
 
 public sealed class TodoEntry
@@ -303,18 +311,24 @@ public sealed class CalendarView
             foreach (var e in day.Events.Where(e => e.OccurrenceDate == day.Date))
             {
                 if (e.Source == EntrySource.Google && !_settings.GoogleReminders) continue;
-                var baseTime = e.AllDay ? e.Start.Date.AddHours(9) : e.Start;
                 foreach (var min in e.Reminders.Distinct())
                 {
-                    var at = e.AllDay ? baseTime : baseTime.AddMinutes(-min);
+                    // 종일 일정: 구글은 '0시 기준 몇 분 전'(예: 900 = 전날 오전 9시), 내 일정은 '며칠 전 오전 9시'
+                    var at = !e.AllDay ? e.Start.AddMinutes(-min)
+                        : e.Source == EntrySource.Google && min > 0 ? e.Start.Date.AddMinutes(-min)
+                        : e.Start.Date.AddDays(-(min / 1440)).AddHours(9);
                     if (at > fromExclusive && at <= toInclusive)
+                    {
+                        int before = day.Date.DayNumber - DateOnly.FromDateTime(at).DayNumber;
                         list.Add(new ReminderDue
                         {
-                            Key = $"ev|{e.Ref}|{e.Start:yyyyMMddHHmm}|{min}", At = at, Title = e.Title,
-                            Body = e.AllDay ? "오늘 종일" : $"{e.Start:HH:mm} 시작" + (min > 0 ? $" ({MinLabel(min)} 전)" : "") + (e.Location != null ? $" · {e.Location}" : ""),
+                            Key = e.AllDay ? $"ev|{e.Ref}|{e.Start:yyyyMMdd}|d{at:yyyyMMddHHmm}" : $"ev|{e.Ref}|{e.Start:yyyyMMddHHmm}|{min}", At = at, Title = e.Title,
+                            Body = e.AllDay
+                                ? (before <= 0 ? "오늘 종일" : before == 1 ? "내일 종일" : $"{day.Date:M/d} 종일 ({before}일 뒤)")
+                                : $"{e.Start:HH:mm} 시작" + (min > 0 ? $" ({MinLabel(min)} 전)" : "") + (e.Location != null ? $" · {e.Location}" : ""),
                             Date = day.Date, Ref = e.Ref, Kind = e.Source == EntrySource.Google ? "google" : "event",
                         });
-                    if (e.AllDay) break;
+                    }
                 }
             }
             foreach (var t in day.Todos.Where(t => !t.Done && t.Item.Time != null && t.ShownOn == day.Date && t.CarriedDays == 0))

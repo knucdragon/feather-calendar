@@ -35,20 +35,25 @@ public static class AiParser
         if (!res.IsSuccessStatusCode) return null;
         var answer = (string?)JsonNode.Parse(text)?["candidates"]?[0]?["content"]?["parts"]?[0]?["text"];
         if (string.IsNullOrWhiteSpace(answer)) return null;
-        var j = JsonNode.Parse(answer.Trim().Trim('`').Replace("json\n", ""));
-        if (j == null) return null;
+        JsonNode? j;
+        try { j = JsonNode.Parse(answer.Trim().Trim('`').Replace("json\n", "")); }
+        catch (System.Text.Json.JsonException) { return null; }
+        if (j is JsonArray arr) j = arr.Count > 0 ? arr[0] : null; // 여러 개로 답하면 첫 번째만
+        if (j is not JsonObject o) return null;
+        // 모델이 형식을 조금 다르게 답해도(true를 "true"로 등) 멈추지 않게 글자로 읽음
+        string? Str(string k) => o[k] is JsonValue v ? v.ToString() : null;
         var r = new QuickResult
         {
-            Kind = (string?)j["kind"] == "todo" ? QuickKind.Todo : QuickKind.Event,
-            Title = ((string?)j["title"] ?? "").Trim(),
-            IsDeadline = (bool?)j["deadline"] ?? false,
+            Kind = Str("kind") == "todo" ? QuickKind.Todo : QuickKind.Event,
+            Title = (Str("title") ?? "").Trim(),
+            IsDeadline = string.Equals(Str("deadline"), "true", StringComparison.OrdinalIgnoreCase),
         };
-        if (DateOnly.TryParseExact((string?)j["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+        if (DateOnly.TryParseExact(Str("date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
         { r.Date = d; r.DateGiven = true; }
         else r.Date = today;
-        if (TimeOnly.TryParseExact((string?)j["start"], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var s)) r.Start = s;
-        if (TimeOnly.TryParseExact((string?)j["end"], "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var e)) r.End = e;
-        if (r.Title.Length == 0) return null;
+        if (TimeOnly.TryParseExact(Str("start"), new[] { "HH:mm", "H:mm" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var s)) r.Start = s;
+        if (TimeOnly.TryParseExact(Str("end"), new[] { "HH:mm", "H:mm" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out var e)) r.End = e;
+        if (r.Title.Length == 0 || r.Title == "null") return null;
         return r;
     }
 }

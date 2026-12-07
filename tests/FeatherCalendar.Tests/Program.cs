@@ -281,6 +281,16 @@ Check(dls.Any(x => x.Title == "도약 신청 마감" && x.DaysLeft == 3 && x.Lab
 var due = view.DueReminders(new DateTime(2026, 12, 7, 8, 59, 0), new DateTime(2026, 12, 7, 9, 55, 0));
 Check(due.Any(r => r.Kind == "deadline" && r.Title.StartsWith("D-3")), "마감 3일 전 9시 알림");
 Check(due.Any(r => r.Kind == "event" && r.Title == "회의1"), "회의1 10분 전 알림");
+vs.Save(new EventItem { Title = "워크숍", Start = new DateTime(2026, 12, 8), End = new DateTime(2026, 12, 9), AllDay = true, Reminders = new() { 1440, 10 } });
+var dueAllDay = view.DueReminders(new DateTime(2026, 12, 7, 8, 59, 0), new DateTime(2026, 12, 8, 9, 1, 0));
+Check(dueAllDay.Any(r => r.Title == "워크숍" && r.Body == "내일 종일" && r.At == new DateTime(2026, 12, 7, 9, 0, 0)), "종일 일정 하루 전 오전 9시 알림");
+Check(dueAllDay.Any(r => r.Title == "워크숍" && r.Body == "오늘 종일" && r.At == new DateTime(2026, 12, 8, 9, 0, 0)), "종일 일정 당일 오전 9시 알림");
+vs.Save(new EventItem { Title = "야간 작업", Start = new DateTime(2026, 12, 7, 22, 0, 0), End = new DateTime(2026, 12, 9, 2, 0, 0) });
+var night = view.Build(D(2026, 12, 7), D(2026, 12, 9), today);
+EventEntry Night(DateOnly d) => night[d].Events.First(e => e.Title == "야간 작업");
+Eq("22:00", Night(D(2026, 12, 7)).TimeOn(D(2026, 12, 7)), "며칠 걸친 일정 첫날 시작 시각");
+Eq("종일", Night(D(2026, 12, 8)).TimeOn(D(2026, 12, 8)), "며칠 걸친 일정 가운데 날");
+Eq("~02:00", Night(D(2026, 12, 9)).TimeOn(D(2026, 12, 9)), "며칠 걸친 일정 끝날 끝 시각");
 settings.HiddenCategoryIds.Add(CategoryItem.Work);
 var scoped = new CalendarView(vs, null, settings).Build(today, today, today)[today];
 Check(!scoped.Events.Any(e => e.Title == "회의1") && scoped.Events.Any(e => e.Title == "회의2"), "기기별 보기 범위(업무 숨김)");
