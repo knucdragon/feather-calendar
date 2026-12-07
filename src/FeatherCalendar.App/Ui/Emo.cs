@@ -60,14 +60,6 @@ internal static class Emo
         return img;
     }
 
-    /// <summary>글 줄 안에 넣는 작은 그림</summary>
-    public static InlineUIContainer Inline(string name, double size, double lift = -2)
-    {
-        var img = Img(name, size);
-        img.Margin = new Thickness(0, 0, 3, 0);
-        return new InlineUIContainer(img) { BaselineAlignment = BaselineAlignment.Center };
-    }
-
     /// <summary>그림 + 글 (단추 안 내용 등)</summary>
     public static StackPanel With(string name, string text, double size = 16, double fontSize = 13, FontWeight? weight = null, Brush? fg = null)
     {

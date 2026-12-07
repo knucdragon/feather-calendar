@@ -188,8 +188,14 @@ internal sealed class DayEditorWindow : FeatherWindow
                 DockPanel.SetDock(time, Dock.Left);
                 dock.Children.Add(time);
                 var t = new TextBlock { FontSize = 14, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-                if (e.Overlaps) t.Inlines.Add(Emo.Inline(Emo.Warn, 14));
-                if (e.IsDeadline) t.Inlines.Add(Emo.Inline(Emo.Alarm, 14));
+                foreach (var ic in new[] { e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null })
+                {
+                    if (ic == null) continue;
+                    var im = Emo.Img(ic, 16, ic == Emo.Warn ? "다른 일정과 시간이 겹쳐요" : "마감");
+                    im.Margin = new Thickness(0, 0, 5, 0);
+                    DockPanel.SetDock(im, Dock.Left);
+                    dock.Children.Add(im);
+                }
                 var tr = new Run(e.Title) { FontWeight = FontWeights.SemiBold };
                 if (e.Highlight != null) tr.Background = Theme.Brush(Palette.HighlighterHex(e.Highlight));
                 t.Inlines.Add(tr);
@@ -221,7 +227,13 @@ internal sealed class DayEditorWindow : FeatherWindow
                 DockPanel.SetDock(edit, Dock.Right);
                 dock.Children.Add(edit);
                 var text = new TextBlock { FontSize = 14, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Foreground = t.Done ? Theme.Brush(Theme.Sub) : Theme.Brush(Theme.Ink), Cursor = Cursors.Hand };
-                if (t.Item.IsDeadline) text.Inlines.Add(Emo.Inline(Emo.Alarm, 14));
+                if (t.Item.IsDeadline)
+                {
+                    var im = Emo.Img(Emo.Alarm, 16, "마감");
+                    im.Margin = new Thickness(0, 0, 5, 0);
+                    DockPanel.SetDock(im, Dock.Left);
+                    dock.Children.Add(im);
+                }
                 var r = new Run(t.Item.Title);
                 if (t.Done) r.TextDecorations = TextDecorations.Strikethrough;
                 text.Inlines.Add(r);

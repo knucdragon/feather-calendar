@@ -636,40 +636,55 @@ internal sealed class CalendarWindow : Window
         return cell;
     }
 
+    /// <summary>
+    /// 그림은 글 밖(왼쪽)에 둠. 줄임표(…)가 붙는 글 안에 그림을 넣으면 WPF가 배치를 끝없이 다시 해서 멈춤
+    /// </summary>
+    private static void AddIcons(DockPanel dock, double size, params string?[] icons)
+    {
+        foreach (var ic in icons)
+        {
+            if (ic == null) continue;
+            var im = Emo.Img(ic, size);
+            im.Margin = new Thickness(0, 0, Math.Max(2, size * 0.25), 0);
+            DockPanel.SetDock(im, Dock.Left);
+            dock.Children.Add(im);
+        }
+    }
+
     /// <summary>일정 한 줄 — 종일은 파스텔 알약, 시간 일정은 색 점 + 시각</summary>
     private FrameworkElement EventLine(EventEntry e, Brush ink, Brush sub, double size)
     {
         var text = new TextBlock { FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        if (e.Overlaps) text.Inlines.Add(Emo.Inline(Emo.Warn, size));
-        if (e.IsDeadline) text.Inlines.Add(Emo.Inline(Emo.Alarm, size));
-        if (e.Pending) text.Inlines.Add(Emo.Inline(Emo.Hourglass, size));
+        var row = new DockPanel { LastChildFill = true, Background = Brushes.Transparent };
         FrameworkElement line;
         if (e.AllDay || e.Highlight != null)
         {
             bool hl = e.Highlight != null;
-            var pill = new Border
+            AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
+            if (!e.AllDay) text.Inlines.Add(new Run(e.Start.ToString("HH:mm") + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
+            text.Inlines.Add(new Run(e.Title) { Foreground = hl ? Theme.Brush(Theme.Ink) : ink, FontWeight = FontWeights.Medium });
+            row.Children.Add(text);
+            line = new Border
             {
                 Background = hl ? Theme.Brush(Palette.HighlighterHex(e.Highlight)) : B(Pastel(e.Color, 0.20)),
                 CornerRadius = new CornerRadius(Fs(6)), Padding = new Thickness(Fs(6), 0, Fs(5), Fs(1)), Margin = new Thickness(-Fs(2), 0, 0, Fs(2)),
-                Child = text,
+                Child = row,
             };
-            if (!e.AllDay) text.Inlines.Add(new Run(e.Start.ToString("HH:mm") + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
-            text.Inlines.Add(new Run(e.Title) { Foreground = hl ? Theme.Brush(Theme.Ink) : ink, FontWeight = FontWeights.Medium });
-            line = pill;
         }
         else
         {
-            var dock = new DockPanel { Margin = new Thickness(0, 0, 0, Fs(2)), Background = Brushes.Transparent };
+            row.Margin = new Thickness(0, 0, 0, Fs(2));
             var dot = new Ellipse { Width = Fs(7), Height = Fs(7), Fill = B(Theme.Hex(e.Color)), Margin = new Thickness(Fs(1), 0, Fs(6), 0), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(dot, Dock.Left);
-            dock.Children.Add(dot);
+            row.Children.Add(dot);
+            AddIcons(row, size, e.Overlaps ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
             text.Inlines.Add(new Run(e.Start.ToString("HH:mm") + " ") { Foreground = sub, FontSize = size * 0.92 });
             text.Inlines.Add(new Run(e.Title) { Foreground = ink });
-            dock.Children.Add(text);
-            line = dock;
+            row.Children.Add(text);
+            line = row;
         }
         line.Cursor = Cursors.Hand;
-        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : $"{e.Start:HH:mm}~{e.End:HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}";
+        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : $"{e.Start:HH:mm}~{e.End:HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}{(e.IsDeadline ? "\n마감" : "")}";
         line.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; _host.OpenEntry(e); };
         line.MouseLeftButtonDown += (_, ev) => { if (ev.ClickCount >= 2) ev.Handled = true; };
         MakeDraggable(line, "ev|" + (e.Source == EntrySource.Google ? "g|" : "l|") + e.Ref + "|" + e.OccurrenceDate.ToString("yyyyMMdd"));
@@ -682,15 +697,20 @@ internal sealed class CalendarWindow : Window
         var check = U.CircleCheck(t.Done, Theme.Hex(t.Color), size * 1.05, () => _host.ToggleTodo(t.Item, t.ShownOn));
         check.Margin = new Thickness(0, 0, Fs(6), 0);
         var text = new TextBlock { FontSize = size, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Foreground = t.Done ? sub : ink };
-        if (t.Item.IsDeadline && !t.Done) text.Inlines.Add(Emo.Inline(Emo.Alarm, size));
-        if (!string.IsNullOrEmpty(t.Item.FilePath)) text.Inlines.Add(Emo.Inline(Emo.Clip, size));
         var title = new Run(t.Item.Title);
         if (t.Done) title.TextDecorations = TextDecorations.Strikethrough;
         text.Inlines.Add(title);
-        if (t.CarriedDays > 0) text.Inlines.Add(new Run($"  ↪{t.CarriedDays}일") { Foreground = B(_pal.Warn), FontSize = size * 0.86, FontWeight = FontWeights.SemiBold });
         var dock = new DockPanel { Margin = new Thickness(0, 0, 0, Fs(2)), Cursor = Cursors.Hand, Background = Brushes.Transparent, Opacity = t.CarriedDays < 0 ? 0.45 : 1 };
         DockPanel.SetDock(check, Dock.Left);
         dock.Children.Add(check);
+        AddIcons(dock, size, t.Item.IsDeadline && !t.Done ? Emo.Alarm : null, !string.IsNullOrEmpty(t.Item.FilePath) ? Emo.Clip : null);
+        if (t.CarriedDays > 0)
+        {
+            // 며칠째 넘어온 할 일: 글 끝이 잘려도 보이게 오른쪽에 따로
+            var carried = new TextBlock { Text = $"↪{t.CarriedDays}일", Foreground = B(_pal.Warn), FontSize = size * 0.86, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(Fs(4), 0, 0, 0) };
+            DockPanel.SetDock(carried, Dock.Right);
+            dock.Children.Add(carried);
+        }
         dock.Children.Add(text);
         dock.ToolTip = t.CarriedDays > 0 ? $"{t.Item.Date:M월 d일} 할 일 — 아직 못 끝내서 오늘로 넘어왔어요" : t.CarriedDays < 0 ? "오늘로 넘어간 할 일" : t.Item.Title;
         text.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenTodo(t.Item, t.ShownOn); };
