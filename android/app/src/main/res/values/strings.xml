@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">깃털 캘린더</string>
+    <string name="widget_month">깃털 캘린더 · 달력</string>
+    <string name="widget_month_desc">한 달 달력 — 형광펜·공휴일·음력·일정</string>
+    <string name="widget_today">깃털 캘린더 · 오늘</string>
+    <string name="widget_today_desc">오늘·내일 일정과 할 일 — 바로 체크</string>
+    <string name="widget_dday">깃털 캘린더 · D-day</string>
+    <string name="widget_dday_desc">가장 가까운 마감까지 남은 날</string>
+    <string name="quick_add">빠른 입력</string>
+    <string name="today">오늘</string>
+</resources>

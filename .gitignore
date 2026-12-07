@@ -3,3 +3,7 @@ obj/
 dist/
 *.user
 .vs/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

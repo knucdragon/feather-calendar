@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="quick_add"
+        android:shortcutShortLabel="@string/quick_add">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="kr.featherx.calendar.ui.QuickAddActivity"
+            android:targetPackage="kr.featherx.calendar" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="today"
+        android:shortcutShortLabel="@string/today">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="kr.featherx.calendar.ui.DayActivity"
+            android:targetPackage="kr.featherx.calendar" />
+    </shortcut>
+</shortcuts>

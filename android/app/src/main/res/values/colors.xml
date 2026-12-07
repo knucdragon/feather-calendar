@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_back">#EEF1FF</color>
+    <color name="accent">#4F6BED</color>
+    <color name="accent_soft">#E8EDFF</color>
+    <color name="ink">#1E2228</color>
+    <color name="sub">#6B7280</color>
+    <color name="line">#E5E7EB</color>
+    <color name="back">#F6F7F9</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="holiday">#E5484D</color>
+    <color name="saturday">#3B6FE0</color>
+    <color name="warn">#F59E0B</color>
+    <color name="ok">#10B981</color>
+</resources>
