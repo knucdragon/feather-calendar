@@ -233,11 +233,11 @@ fun HistoryScreen(itemId: String?, back: () -> Unit) {
             TextButton(onClick = back) { Text("‹ 달력", color = F.c.sub) }
             Text("변경 이력·휴지통", style = MaterialTheme.typography.titleLarge)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Pill(if (itemId != null) "이 항목 이력" else "변경 이력", tab == 0, { tab = 0 })
             Pill("휴지통 (30일)", tab == 1, { tab = 1 })
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { Toast.makeText(ctx, Repo.store.undo() ?: "되돌릴 것이 없어요", Toast.LENGTH_SHORT).show() }) { Text("마지막 한 일 되돌리기") }
+            TextButton(onClick = { Toast.makeText(ctx, Repo.store.undo() ?: "되돌릴 것이 없어요", Toast.LENGTH_SHORT).show() }) { Text("↶ 되돌리기", fontSize = 13.sp) }
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
             key(version, tab) {

@@ -209,7 +209,7 @@ private fun IconText(text: String, onClick: () -> Unit) {
 private fun Banner(title: String, body: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(F.c.accentSoft).clickable(onClick = onClick).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Text(body, fontSize = 12.sp, color = F.c.sub)
         }

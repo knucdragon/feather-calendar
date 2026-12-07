@@ -48,7 +48,8 @@ object Repo {
 
     private val refresh = Runnable {
         uiListeners.forEach { runCatching { it() } }
-        Widgets.updateAll(app)
+        // 위젯 그리기·알림 계산은 폰 캘린더를 읽으므로 화면 스레드 밖에서
+        io.execute { runCatching { Widgets.updateAll(app) } }
         Alarms.schedule(app)
     }
 

@@ -178,7 +178,7 @@ object Notifier {
         channels(ctx)
         val id = (ref + date + kind).hashCode()
         val b = NotificationCompat.Builder(ctx, CH_REMIND)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
@@ -186,7 +186,7 @@ object Notifier {
             .setContentIntent(dayIntent(ctx, date, id))
             // 잠금 화면에는 내용을 숨김
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(NotificationCompat.Builder(ctx, CH_REMIND).setSmallIcon(R.mipmap.ic_launcher).setContentTitle("깃털 캘린더 알림").build())
+            .setPublicVersion(NotificationCompat.Builder(ctx, CH_REMIND).setSmallIcon(R.drawable.ic_stat).setContentTitle("깃털 캘린더 알림").build())
         if (!Repo.settings.reminderSound) b.setSilent(true)
         if (kind == "todo") {
             b.addAction(0, "완료", PendingIntent.getBroadcast(ctx, id + 1,
@@ -218,7 +218,7 @@ object Notifier {
         val first = day.events.firstOrNull()?.let { "${it.timeLabel} ${it.title}" }
         channels(ctx)
         val b = NotificationCompat.Builder(ctx, CH_DAILY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("좋은 아침이에요 ☀")
             .setContentText(parts.joinToString(" · "))
             .setStyle(NotificationCompat.BigTextStyle().bigText(parts.joinToString(" · ") + (first?.let { "\n첫 일정: $it" } ?: "")))
@@ -232,7 +232,7 @@ object Notifier {
         if (!can(ctx)) return
         channels(ctx)
         val b = NotificationCompat.Builder(ctx, CH_SYNC)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("다른 기기와 동시에 고쳤어요")
             .setContentText(items.take(3).joinToString(", ") + " — 나중에 고친 내용을 남기고, 이전 내용은 '변경 이력'에 보관했어요")
             .setAutoCancel(true)

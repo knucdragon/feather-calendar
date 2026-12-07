@@ -171,20 +171,22 @@ class MonthWidget : AppWidgetProvider() {
             val used = 14 + 34 + 18 + (if (deadlines.isNotEmpty()) 16 else 0)
             val rowDp = (hDp - used).toFloat() / weeks
             val lines = ((rowDp - 27) / 12.5f).toInt().coerceIn(0, 5)
-            val cellPx = Widgets.dp(ctx, (wDp - 16).toFloat() / 7f - 4f)
+            // 글꼴 대체·자간 차이를 감안해 15% 여유 (한 줄에 한 건씩 보이게)
+            val cellPx = Widgets.dp(ctx, (wDp - 16).toFloat() / 7f - 4f) * 0.85f
 
             // 머리줄
             v.setTextViewText(R.id.title, "${month.monthValue}월")
             v.setTextColor(R.id.title, t.ink)
             val info = StringBuilder("${month.year}")
             if (!s.privacyOn) {
-                info.append(" · 근무일 ${WorkCalendar.workdaysInMonth(month.year, month.monthValue, s.workDays)}일")
-                if (month.year == today.year && month.monthValue == today.monthValue) info.append(" · 남은 ${WorkCalendar.remainingWorkdays(today, s.workDays)}일")
+                if (month.year == today.year && month.monthValue == today.monthValue) info.append(" · 남은 근무일 ${WorkCalendar.remainingWorkdays(today, s.workDays)}")
+                else info.append(" · 근무일 ${WorkCalendar.workdaysInMonth(month.year, month.monthValue, s.workDays)}")
             }
             v.setTextViewText(R.id.subtitle, info)
             v.setTextColor(R.id.subtitle, t.sub)
             for (b in listOf(R.id.btn_prev, R.id.btn_next)) v.setTextColor(b, t.sub)
             v.setTextColor(R.id.btn_today, t.ink)
+            v.setInt(R.id.btn_today, "setBackgroundResource", if (t.dark) R.drawable.w_pill_dark else R.drawable.w_pill)
             v.setOnClickPendingIntent(R.id.btn_prev, Widgets.actionPi(ctx, WidgetActions.ACTION_PREV, id, id * 10 + 1))
             v.setOnClickPendingIntent(R.id.btn_next, Widgets.actionPi(ctx, WidgetActions.ACTION_NEXT, id, id * 10 + 2))
             v.setOnClickPendingIntent(R.id.btn_today, Widgets.actionPi(ctx, WidgetActions.ACTION_TODAY, id, id * 10 + 3))
@@ -468,6 +470,14 @@ class DdayWidget : AppWidgetProvider() {
 class WidgetActions : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Repo.init(ctx.applicationContext)
+        // 위젯을 다시 그리는 동안 앱이 꺼지지 않게 (화면 스레드 밖에서)
+        val pending = goAsync()
+        Repo.io.execute {
+            try { handle(ctx, intent) } catch (_: Exception) { } finally { pending.finish() }
+        }
+    }
+
+    private fun handle(ctx: Context, intent: Intent) {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
         val mgr = AppWidgetManager.getInstance(ctx)
         when (intent.action) {

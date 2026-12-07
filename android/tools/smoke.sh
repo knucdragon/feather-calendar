@@ -10,8 +10,11 @@ adb root; sleep 4; adb wait-for-device
 for perm in READ_CALENDAR WRITE_CALENDAR POST_NOTIFICATIONS; do adb shell pm grant $P android.permission.$perm || true; done
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent 82
+# 느린 에뮬레이터의 '응답 없음' 창이 화면을 가리지 않게
+adb shell settings put global hide_error_dialogs 1 || true
+sleep 20
 adb logcat -c
-shot() { sleep "${2:-4}"; adb exec-out screencap -p > "$OUT/$1.png"; }
+shot() { sleep "${2:-4}"; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1; sleep 1; adb exec-out screencap -p > "$OUT/$1.png"; }
 adb shell am start -W -n $P/.ui.PreviewActivity --ez seed true --es theme light --ez privacy false; shot 1-widgets-light 6
 adb shell am force-stop $P
 adb shell am start -W -n $P/.ui.PreviewActivity --es theme dark; shot 2-widgets-dark

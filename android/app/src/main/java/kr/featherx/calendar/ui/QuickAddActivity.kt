@@ -101,9 +101,12 @@ fun QuickAdd(base: LocalDate, shared: String?, close: () -> Unit) {
     } else Hint("날짜·시각·반복(매주 월요일)·분류(#업무)·마감을 알아서 읽어요")
     Spacer(Modifier.height(10.dp))
     if (r == null || r.kind == QuickKind.Event) {
+        // 글에 #분류가 있으면 그 분류로 (단추도 같이 바뀜)
+        val tagged = r?.category?.let { Repo.categoryIdByName(it) }?.let { "cat:$it" }
+        val shown = tagged ?: target
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (c in Repo.categories()) Pill("내 일정 · ${c.name}", target == "cat:${c.id}", { target = "cat:${c.id}" })
-            for (c in writable) Pill("📅 ${c.name}", target == "cal:${c.id}", { target = "cal:${c.id}" })
+            for (c in Repo.categories()) Pill("내 일정 · ${c.name}", shown == "cat:${c.id}", { target = "cat:${c.id}" })
+            for (c in writable) Pill("📅 ${c.name}", shown == "cal:${c.id}", { target = "cal:${c.id}" })
         }
         Spacer(Modifier.height(10.dp))
     }
