@@ -58,7 +58,7 @@ internal sealed class DayEditorWindow : FeatherWindow
         LoadAll();
         OpenWindows[_date] = this;
         host.DataChanged += OnData;
-        Closing += (_, _) => { if (_memoDirty) SaveMemo(); };
+        Closing += (_, _) => { _memoTimer.Stop(); if (_memoDirty) SaveMemo(); };
         Closed += (_, _) =>
         {
             host.DataChanged -= OnData;
@@ -73,6 +73,7 @@ internal sealed class DayEditorWindow : FeatherWindow
 
     private void Move(int days)
     {
+        _memoTimer.Stop();
         if (_memoDirty) SaveMemo();
         if (OpenWindows.TryGetValue(_date, out var w) && w == this) OpenWindows.Remove(_date);
         _date = _date.AddDays(days);

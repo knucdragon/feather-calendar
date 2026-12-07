@@ -44,11 +44,11 @@ internal sealed class SyncService : IDisposable
         }
         var refresh = _host.Settings.SyncAuthRefreshProtected is string rp ? _host.Protector.Unprotect(rp) : null;
         _auth = new FirebaseAuthClient(_host.Http, FirebaseConfig.Default, refresh);
-        _auth.RefreshTokenChanged += t =>
+        _auth.RefreshTokenChanged += t => _host.Dispatcher.BeginInvoke(new Action(() =>
         {
             _host.Settings.SyncAuthRefreshProtected = _host.Protector.Protect(t);
             _host.SaveSettings();
-        };
+        }));
         var remote = new FirestoreRemote(_host.Http, FirebaseConfig.Default, _auth);
         _engine = new SyncEngine(_host.Store, remote, new SyncCrypto(code));
         _timer ??= new Timer(_ => _ = RunAsync(), null, 1500, 45_000);
@@ -125,8 +125,9 @@ internal sealed class SyncService : IDisposable
             var report = await engine.SyncOnceAsync(ct);
             if (report == null) return;
             _failures = 0;
-            _host.Settings.LastSyncUtc = DateTime.UtcNow;
-            _host.SaveSettings();
+            var finished = DateTime.UtcNow;
+            // 설정은 화면 스레드에서만 고쳐 저장 (동시에 고치다 저장이 깨지지 않게)
+            _host.Dispatcher.BeginInvoke(new Action(() => { _host.Settings.LastSyncUtc = finished; _host.SaveSettings(); }));
             SetState(SyncState.Idle);
             if (report.Conflicts.Count > 0)
                 _host.Dispatcher.BeginInvoke(new Action(() => _host.Toast("다른 기기와 동시에 고쳤어요",

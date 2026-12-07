@@ -61,6 +61,7 @@ internal static class DesktopPinner
         {
             if (w.WindowState == WindowState.Minimized) w.WindowState = WindowState.Normal;
         };
+        w.Closed += (_, _) => PinStates.Remove(hwnd);
         lock (Pinned) Pinned.Add(new WeakReference<Window>(w));
         EnsureHook();
     }

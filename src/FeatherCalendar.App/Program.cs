@@ -168,7 +168,7 @@ internal static class Smoke
         var s = host.Store;
         var today = DateOnly.FromDateTime(DateTime.Today);
         DateTime At(int addDays, int h, int m = 0) => today.AddDays(addDays).ToDateTime(new TimeOnly(h, m));
-        s.Save(new EventItem { Title = "주간 업무 회의", Start = At(0, 10), End = At(0, 11), CategoryId = CategoryItem.Work, Recurrence = new Recurrence { Kind = RepeatKind.Weekly } });
+        s.Save(new EventItem { Title = "주간 업무 회의", Start = At(0, 10), End = At(0, 11), CategoryId = CategoryItem.Work, Recurrence = new Recurrence { Kind = RepeatKind.Weekly, Days = new() { today.DayOfWeek, today.AddDays(2).DayOfWeek } }, Reminders = new() { 30, 10 } });
         s.Save(new EventItem { Title = "고결 투자 검토", Start = At(0, 10, 30), End = At(0, 12), CategoryId = CategoryItem.Work, Location = "3층 회의실" });
         s.Save(new EventItem { Title = "창업도약패키지 신청 마감", Start = today.AddDays(3).ToDateTime(TimeOnly.MinValue), End = today.AddDays(4).ToDateTime(TimeOnly.MinValue), AllDay = true, IsDeadline = true, CategoryId = CategoryItem.Work });
         s.Save(new EventItem { Title = "가족 저녁", Start = At(2, 19), End = At(2, 21), CategoryId = CategoryItem.Family, Highlight = "pink" });
@@ -240,6 +240,11 @@ internal static class Smoke
         var today = DateOnly.FromDateTime(DateTime.Today);
         host.OpenDay(today);
         host.NewEvent(today, new TimeOnly(10, 15));
+        // 반복 일정·반복 할 일 고치기 창 (반복 설명 줄 확인)
+        var weeklyEv = host.Store.Live<EventItem>().First(e => e.Recurrence?.Kind == RepeatKind.Weekly);
+        host.OpenRef(weeklyEv.Id, today, false);
+        var weeklyTodo = host.Store.Live<TodoItem>().First(t => t.Recurrence != null);
+        host.OpenTodo(weeklyTodo, today);
         host.OpenSettings("sync");
         host.OpenSearch();
         host.OpenQuickAdd();

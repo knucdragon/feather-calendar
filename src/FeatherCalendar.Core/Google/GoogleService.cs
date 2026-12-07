@@ -77,6 +77,8 @@ public sealed class GoogleService
     public event Action? Changed;
     /// <summary>계정 문제 (다시 연결 필요 등)</summary>
     public event Action<string>? Problem;
+    /// <summary>구글이 새 일정을 받지 않음 (권한 없음 등) — 내용은 넘겨줌</summary>
+    public event Action<GoogleEventDraft, string>? InsertRejected;
 
     private void ScheduleSave()
     {
@@ -97,11 +99,11 @@ public sealed class GoogleService
         _settings.GoogleAccounts.FirstOrDefault(a => a.Email == account)?.Calendars.FirstOrDefault(c => c.Id == calendarId);
 
     public IEnumerable<(GoogleAccountInfo Account, GoogleCalendarInfo Calendar)> VisibleCalendars() =>
-        _settings.GoogleAccounts.Where(a => !a.NeedsReconnect || true)
+        _settings.GoogleAccounts.ToList()
             .SelectMany(a => a.Calendars.Where(c => c.Visible).Select(c => (a, c)));
 
     public IEnumerable<(GoogleAccountInfo Account, GoogleCalendarInfo Calendar)> WritableCalendars() =>
-        _settings.GoogleAccounts.SelectMany(a => a.Calendars.Where(c => c.CanWrite).Select(c => (a, c)));
+        _settings.GoogleAccounts.ToList().SelectMany(a => a.Calendars.Where(c => c.CanWrite).Select(c => (a, c)));
 
     /// <summary>기간 안의 구글 일정 (이 기기에서 보이게 한 달력만)</summary>
     public List<GoogleEvent> EventsBetween(DateOnly from, DateOnly to)
@@ -397,7 +399,7 @@ public sealed class GoogleService
                     lock (_gate) _cache.Outbox.Remove(op);
                     changed = true;
                 }
-                catch (GoogleApiException ex) when ((int)ex.Status is 400 or 403 or 404 or 410)
+                catch (GoogleApiException ex) when (!ex.Retryable && (int)ex.Status is 400 or 403 or 404 or 410)
                 {
                     // 다시 해도 안 되는 작업은 버림 (권한 없음, 이미 지워짐 등)
                     lock (_gate)
@@ -406,7 +408,17 @@ public sealed class GoogleService
                         if (op.TempKey != null) _cache.Events.Remove(op.TempKey);
                     }
                     LastError = ex.Message;
-                    Problem?.Invoke(ex.Message);
+                    // 새로 만든 일정이 거절되면 내용을 잃지 않게 '내 일정'으로 넘겨 보관
+                    if (op.Op == "insert" && op.DraftJson != null)
+                    {
+                        try
+                        {
+                            var d = JsonSerializer.Deserialize<GoogleEventDraft>(op.DraftJson, Json.Options);
+                            if (d != null) InsertRejected?.Invoke(d, ex.Message);
+                        }
+                        catch { }
+                    }
+                    else Problem?.Invoke(ex.Message);
                     changed = true;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)

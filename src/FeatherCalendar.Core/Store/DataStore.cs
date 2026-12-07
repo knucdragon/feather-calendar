@@ -230,6 +230,17 @@ public sealed class DataStore
         catch { }
     }
 
+    /// <summary>지금 바로 백업 (오늘 백업 파일을 지금 내용으로 바꿈). 백업 파일 경로를 돌려줌</summary>
+    public string? BackupNow()
+    {
+        Flush();
+        Directory.CreateDirectory(BackupDir);
+        var target = Path.Combine(BackupDir, $"items-{_clock.Now:yyyyMMdd}.json");
+        if (!File.Exists(ItemsPath)) return null;
+        File.Copy(ItemsPath, target, true);
+        return target;
+    }
+
     private void Raise(IReadOnlyList<string> ids, ChangeSource src)
     {
         if (ids.Count > 0) Changed?.Invoke(this, new StoreChangedEventArgs(ids, src));

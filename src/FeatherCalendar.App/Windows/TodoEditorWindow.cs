@@ -18,6 +18,7 @@ internal sealed class TodoEditorWindow : FeatherWindow
     private readonly ComboBox _category;
     private readonly TextBox _file;
     private readonly MarkupEditor _note;
+    private readonly TextBlock _repeatInfo;
 
     public static void ShowNew(AppHost host, DateOnly? date, string? title = null, bool deadline = false) =>
         new TodoEditorWindow(host, null, date, title, deadline).ShowAndFocus();
@@ -46,22 +47,9 @@ internal sealed class TodoEditorWindow : FeatherWindow
         _time.Text = (item?.Time ?? new TimeOnly(9, 0)).ToString("HH:mm");
         root.Children.Add(U.Field("알림", U.H(_hasTime, _time)));
 
-        string key = item?.Recurrence?.Kind switch
-        {
-            RepeatKind.Daily => "daily",
-            RepeatKind.Weekdays => "weekdays",
-            RepeatKind.Weekly => item!.Recurrence!.Interval == 2 ? "biweekly" : "weekly",
-            RepeatKind.Monthly => item!.Recurrence!.MonthDay == -1 ? "monthly-last" : "monthly",
-            RepeatKind.Yearly => "yearly",
-            RepeatKind.LunarYearly => "lunar",
-            _ => "none",
-        };
-        _repeat = U.Combo(new List<(string, string)>
-        {
-            ("반복 안 함", "none"), ("매일", "daily"), ("평일마다", "weekdays"), ("매주 같은 요일", "weekly"), ("격주", "biweekly"),
-            ("매월 같은 날짜", "monthly"), ("매월 말일", "monthly-last"), ("매년", "yearly"), ("매년 음력 같은 날", "lunar"),
-        }, key);
-        root.Children.Add(U.Field("반복", _repeat, "반복 할 일은 날마다 따로 완료해요 (예: 매주 월요일 주간보고)"));
+        _repeat = U.Combo(RecurrencePresets.All.Select(x => (x.Label, x.Key)), RecurrencePresets.KeyOf(item?.Recurrence));
+        _repeatInfo = new TextBlock { FontSize = 12, Foreground = Theme.Brush(Theme.Accent), Margin = new Thickness(2, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+        root.Children.Add(U.Field("반복", U.V(_repeat, _repeatInfo), "반복 할 일은 날마다 따로 완료해요 (예: 매주 월요일 주간보고)"));
 
         _carry = new CheckBox { Content = "못 끝내면 다음 날로 넘기기 (오늘 칸에 '↪ N일째'로 보임)", IsChecked = item?.CarryOver ?? true };
         root.Children.Add(U.Field("이월", _carry));
@@ -69,7 +57,9 @@ internal sealed class TodoEditorWindow : FeatherWindow
         root.Children.Add(U.Field("마감", _deadline));
 
         var cats = host.Store.Live<CategoryItem>().OrderBy(c => c.Order).Select(c => (c.Name, c.Id)).ToList();
-        _category = U.Combo(cats, item?.CategoryId ?? host.Settings.DefaultCategoryId);
+        var catNow = item != null ? item.CategoryId ?? "" : host.Settings.DefaultCategoryId;
+        if (!cats.Any(c => c.Id == catNow)) cats.Add(("분류 없음", catNow));
+        _category = U.Combo(cats, catNow);
         root.Children.Add(U.Field("분류", _category));
 
         _file = new TextBox { Text = item?.FilePath ?? "", IsReadOnly = true, Width = 260 };
@@ -89,8 +79,19 @@ internal sealed class TodoEditorWindow : FeatherWindow
         buttons.Children.Add(U.Btn("저장", Save, "Primary"));
         root.Children.Add(buttons);
         Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _repeat.SelectionChanged += (_, _) => UpdateRepeatInfo();
+        _date.SelectedDateChanged += (_, _) => UpdateRepeatInfo();
+        UpdateRepeatInfo();
         Loaded += (_, _) => { _title.Focus(); _title.SelectAll(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; Save(); } };
+    }
+
+    private void UpdateRepeatInfo()
+    {
+        var start = _date.SelectedDate is DateTime d ? DateOnly.FromDateTime(d) : DateOnly.FromDateTime(DateTime.Today);
+        var r = RecurrencePresets.Build(U.Selected<string>(_repeat) ?? "none", start, _item?.Recurrence, _item?.Date, _item?.Recurrence?.Until);
+        _repeatInfo.Text = r == null ? "" : "→ " + r.Describe(start);
+        _repeatInfo.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void PickFile()
@@ -108,21 +109,12 @@ internal sealed class TodoEditorWindow : FeatherWindow
         var key = U.Selected<string>(_repeat) ?? "none";
         var start = t.Date ?? DateOnly.FromDateTime(DateTime.Today);
         if (key != "none" && t.Date == null) t.Date = start;
-        t.Recurrence = key switch
-        {
-            "daily" => new Recurrence { Kind = RepeatKind.Daily },
-            "weekdays" => new Recurrence { Kind = RepeatKind.Weekdays },
-            "weekly" => new Recurrence { Kind = RepeatKind.Weekly, Days = new() { start.DayOfWeek } },
-            "biweekly" => new Recurrence { Kind = RepeatKind.Weekly, Interval = 2, Days = new() { start.DayOfWeek } },
-            "monthly" => new Recurrence { Kind = RepeatKind.Monthly },
-            "monthly-last" => new Recurrence { Kind = RepeatKind.Monthly, MonthDay = -1 },
-            "yearly" => new Recurrence { Kind = RepeatKind.Yearly },
-            "lunar" => new Recurrence { Kind = RepeatKind.LunarYearly },
-            _ => null,
-        };
+        // 같은 반복 종류면 기존 규칙(여러 요일·빠진 날·끝나는 날)을 그대로 이어받음
+        t.Recurrence = RecurrencePresets.Build(key, start, _item?.Recurrence, _item?.Date, _item?.Recurrence?.Until);
         t.CarryOver = _carry.IsChecked == true;
         t.IsDeadline = _deadline.IsChecked == true;
-        t.CategoryId = U.Selected<string>(_category);
+        var cat = U.Selected<string>(_category);
+        t.CategoryId = string.IsNullOrEmpty(cat) ? null : cat;
         t.FilePath = _file.Text.Length > 0 ? _file.Text : null;
         var note = _note.GetMarkup();
         t.Note = string.IsNullOrWhiteSpace(note) ? null : note;

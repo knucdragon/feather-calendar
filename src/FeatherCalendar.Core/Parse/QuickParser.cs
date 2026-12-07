@@ -84,10 +84,18 @@ public static class QuickParser
         }
         if (r.Recurrence is { Kind: RepeatKind.Monthly, MonthDay: int md } && md > 0 && !r.DateGiven)
         {
-            var cand = SafeDate(today.Year, today.Month, md);
-            if (cand < today) cand = SafeDate(today.AddMonths(1).Year, today.AddMonths(1).Month, md);
-            r.Date = cand;
-            r.Recurrence.MonthDay = null;
+            // 다가오는 그 날짜 (31일처럼 없는 달은 건너뜀)
+            var first = new DateOnly(today.Year, today.Month, 1);
+            for (int i = 0; i < 13; i++)
+            {
+                var m = first.AddMonths(i);
+                if (md > DateTime.DaysInMonth(m.Year, m.Month)) continue;
+                var cand = new DateOnly(m.Year, m.Month, md);
+                if (cand < today) continue;
+                r.Date = cand;
+                break;
+            }
+            if (md <= 28) r.Recurrence.MonthDay = null;
         }
 
         // 제목 정리

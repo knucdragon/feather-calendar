@@ -63,6 +63,24 @@ internal sealed class SettingsWindow : FeatherWindow
         if (replace) _host.ApplySettings();
     }
 
+    private System.Windows.Threading.DispatcherTimer? _soon;
+
+    /// <summary>끌기 막대처럼 연달아 바뀌는 값은 손을 멈춘 뒤 한 번만 반영 (가볍게)</summary>
+    private void ChangedSoon()
+    {
+        _soon ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _soon.Stop();
+        _soon.Tick -= SoonTick;
+        _soon.Tick += SoonTick;
+        _soon.Start();
+    }
+
+    private void SoonTick(object? s, EventArgs e)
+    {
+        _soon?.Stop();
+        Changed();
+    }
+
     private CheckBox Check(string text, bool value, Action<bool> set, bool replace = true)
     {
         var c = new CheckBox { Content = text, IsChecked = value };
@@ -93,7 +111,11 @@ internal sealed class SettingsWindow : FeatherWindow
     {
         p.Children.Add(U.Head("화면", 20));
         var mode = U.Combo(new List<(string, WidgetMode)> { ("큰 달력 (바탕화면 대부분)", WidgetMode.Big), ("작은 위젯 (작은 달력 + 일정 목록)", WidgetMode.Mini) }, S.Mode);
-        mode.SelectionChanged += (_, _) => { S.Mode = U.Selected<WidgetMode>(mode); Changed(); };
+        mode.SelectionChanged += (_, _) =>
+        {
+            // 모양이 바뀌면 창을 새로 만들어야 해서 단축키와 같은 길로
+            if (U.Selected<WidgetMode>(mode) != S.Mode) _host.ToggleMode();
+        };
         p.Children.Add(U.Field("모양", mode, $"단축키 {S.Hotkeys.ToggleMode} 로 바로 바꿀 수 있어요"));
 
         var screens = WinForms.Screen.AllScreens.Select((s, i) => ($"모니터 {i + 1}{(s.Primary ? " (주 모니터)" : "")} — {s.Bounds.Width}×{s.Bounds.Height}", s.DeviceName)).ToList();
@@ -102,16 +124,16 @@ internal sealed class SettingsWindow : FeatherWindow
         p.Children.Add(U.Field("모니터", mon));
 
         var op = new Slider { Minimum = 0, Maximum = 85, Value = S.CellOpacity, Width = 260, TickFrequency = 5, IsSnapToTickEnabled = true };
-        op.ValueChanged += (_, _) => { S.CellOpacity = (int)op.Value; Changed(); };
+        op.ValueChanged += (_, _) => { S.CellOpacity = (int)op.Value; ChangedSoon(); };
         p.Children.Add(U.Field("칸 진하기", op, "낮을수록 바탕화면이 많이 비쳐요"));
         var fs = new Slider { Minimum = 0.8, Maximum = 1.6, Value = S.FontScale, Width = 260, TickFrequency = 0.05, IsSnapToTickEnabled = true };
-        fs.ValueChanged += (_, _) => { S.FontScale = Math.Round(fs.Value, 2); Changed(); };
+        fs.ValueChanged += (_, _) => { S.FontScale = Math.Round(fs.Value, 2); ChangedSoon(); };
         p.Children.Add(U.Field("글자 크기", fs));
         var tt = U.Combo(new List<(string, TextTheme)> { ("자동 (바탕화면 밝기에 맞춤)", TextTheme.Auto), ("어두운 글자", TextTheme.Dark), ("밝은 글자", TextTheme.Light) }, S.TextTheme);
         tt.SelectionChanged += (_, _) => { S.TextTheme = U.Selected<TextTheme>(tt); Changed(); };
         p.Children.Add(U.Field("글자색", tt, "자동: 바탕화면 그림이 밝으면 어두운 글자, 어두우면 밝은 글자(그림자 포함)"));
         var width = new Slider { Minimum = 0.5, Maximum = 1.0, Value = S.BigWidthRatio, Width = 260, TickFrequency = 0.05, IsSnapToTickEnabled = true };
-        width.ValueChanged += (_, _) => { S.BigWidthRatio = Math.Round(width.Value, 2); Changed(); };
+        width.ValueChanged += (_, _) => { S.BigWidthRatio = Math.Round(width.Value, 2); ChangedSoon(); };
         p.Children.Add(U.Field("큰 달력 너비", width, "오른쪽에 붙여서 줄어들어요"));
 
         p.Children.Add(U.Divider());
@@ -397,7 +419,7 @@ internal sealed class SettingsWindow : FeatherWindow
 
     private void DeleteCategory(CategoryItem c)
     {
-        if (MessageBox.Show(this, $"'{c.Name}' 분류를 지울까요?\n이 분류의 일정·할 일은 지워지지 않고 '분류 없음'이 돼요.", "분류", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        if (MessageBox.Show(this, $"'{c.Name}' 분류를 지울까요?\n이 분류의 일정·할 일·메모는 지워지지 않고 그대로 보여요.", "분류", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         _host.Store.Delete(c.Id);
         Render("scope");
     }
@@ -523,7 +545,11 @@ internal sealed class SettingsWindow : FeatherWindow
         p.Children.Add(U.Divider());
         p.Children.Add(U.H(
             U.Btn("변경 이력·휴지통", () => _host.OpenHistory(0)),
-            U.Btn("지금 백업", () => { _host.Store.DailyBackup(); _host.Toast("백업했어요", _host.Store.BackupDir, null); }),
+            U.Btn("지금 백업", () =>
+            {
+                var path = _host.Store.BackupNow();
+                _host.Toast(path != null ? "백업했어요" : "백업할 자료가 아직 없어요", path ?? "", path != null ? () => AppHost.OpenUrl(_host.Store.BackupDir) : null);
+            }),
             U.Btn("자료 폴더 열기", () => AppHost.OpenUrl(_host.DataDir))));
         p.Children.Add(U.Hint("자료는 하루 한 번 자동 백업(14개 보관)되고, 저장할 때마다 이전 파일(.bak)을 남겨요. 지운 항목은 30일 동안 휴지통에 있어요."));
         p.Children.Add(U.Divider());

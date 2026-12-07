@@ -126,7 +126,7 @@ public static class GoogleRrule
             case RepeatKind.Monthly:
                 sb.Append("FREQ=MONTHLY");
                 if (r.WeekOfMonth is int w && w != 0) sb.Append(";BYDAY=").Append(w).Append(Dow[(int)start.DayOfWeek]);
-                else if (r.MonthDay == -1) sb.Append(";BYMONTHDAY=-1");
+                else if (r.MonthDay is int md && md != 0) sb.Append(";BYMONTHDAY=").Append(md);
                 break;
             case RepeatKind.Yearly: sb.Append("FREQ=YEARLY"); break;
         }
@@ -160,9 +160,15 @@ public sealed class GoogleCalendarApi
         }
         if (!res.IsSuccessStatusCode)
         {
-            string? msg = null;
-            try { msg = (string?)JsonNode.Parse(text)?["error"]?["message"]; } catch { }
-            throw new GoogleApiException($"구글 캘린더 오류 ({(int)res.StatusCode}) {msg}", res.StatusCode);
+            string? msg = null, reason = null;
+            try
+            {
+                var err = JsonNode.Parse(text)?["error"];
+                msg = (string?)err?["message"];
+                reason = (string?)err?["errors"]?[0]?["reason"];
+            }
+            catch { }
+            throw new GoogleApiException($"구글 캘린더 오류 ({(int)res.StatusCode}) {msg}", res.StatusCode, reason);
         }
         return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
     }
@@ -297,6 +303,12 @@ public sealed class GoogleCalendarApi
 
 public sealed class GoogleApiException : Exception
 {
-    public GoogleApiException(string message, HttpStatusCode status) : base(message) { Status = status; }
+    public GoogleApiException(string message, HttpStatusCode status, string? reason = null) : base(message) { Status = status; Reason = reason; }
     public HttpStatusCode Status { get; }
+    /// <summary>구글이 알려 준 까닭 (rateLimitExceeded 등)</summary>
+    public string? Reason { get; }
+
+    /// <summary>잠시 뒤 다시 하면 되는 오류 (사용량 제한 등)</summary>
+    public bool Retryable => (int)Status == 429 || (int)Status >= 500
+        || (int)Status == 403 && Reason is "rateLimitExceeded" or "userRateLimitExceeded" or "quotaExceeded" or "dailyLimitExceeded";
 }

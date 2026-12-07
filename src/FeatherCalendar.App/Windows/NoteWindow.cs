@@ -36,7 +36,15 @@ internal sealed class NoteWindow : Window
         var place = host.Settings.Notes.TryGetValue(note.Id, out var p) ? p : new NotePlacement();
         Width = place.W;
         Height = place.H;
-        if (!double.IsNaN(place.X)) { Left = place.X; Top = place.Y; }
+        if (!double.IsNaN(place.X))
+        {
+            // 모니터 구성이 바뀌어 화면 밖에 놓이지 않게 (가상 화면 안으로)
+            double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
+            double vr = vl + SystemParameters.VirtualScreenWidth, vb = vt + SystemParameters.VirtualScreenHeight;
+            Left = Math.Clamp(place.X, vl, Math.Max(vl, vr - 80));
+            Top = Math.Clamp(place.Y, vt, Math.Max(vt, vb - 60));
+            WindowStartupLocation = WindowStartupLocation.Manual;
+        }
         else
         {
             var wa = SystemParameters.WorkArea;
@@ -121,10 +129,22 @@ internal sealed class NoteWindow : Window
         _collapsed = collapse;
         if (collapse) { _expandedHeight = Height; _editor.Visibility = Visibility.Collapsed; Height = 52; }
         else { _editor.Visibility = Visibility.Visible; Height = Math.Max(120, _expandedHeight > 0 ? _expandedHeight : 220); }
-        if (_host.Settings.Notes.TryGetValue(_note.Id, out var p)) { p.Collapsed = collapse; _host.SaveSettings(); }
+        if (!_host.Settings.Notes.TryGetValue(_note.Id, out var p))
+            _host.Settings.Notes[_note.Id] = p = new NotePlacement { X = Left, Y = Top, W = Width, H = collapse ? _expandedHeight : Height };
+        p.Collapsed = collapse;
+        _host.SaveSettings();
     }
 
     public void ApplyPrivacy(bool on) => _privacyCover.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>바로 글을 쓸 수 있게 입력칸에 커서</summary>
+    public void FocusEditor()
+    {
+        DesktopPinner.AllowFront(this, true);
+        Activate();
+        _editor.Box.Focus();
+        Keyboard.Focus(_editor.Box);
+    }
 
     /// <summary>다른 기기에서 바뀐 내용 반영 (쓰는 중이 아니면)</summary>
     public void UpdateFrom(NoteItem n)
@@ -265,10 +285,7 @@ internal sealed class NoteManager
         if (!_host.Settings.ShowNotes) { _host.Settings.ShowNotes = true; _host.SaveSettings(); }
         Sync();
         if (_windows.TryGetValue(n.Id, out var w))
-        {
-            w.Activate();
-            Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() => w.Focus()), DispatcherPriority.Input);
-        }
+            Dispatcher.CurrentDispatcher.BeginInvoke(new Action(w.FocusEditor), DispatcherPriority.Input);
     }
 
     public void ShowAll()

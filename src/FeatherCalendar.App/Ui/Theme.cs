@@ -7,6 +7,10 @@ namespace FeatherCalendar.App.Ui;
 /// <summary>깃털 캘린더 모양 — 프리텐다드(본문)·페이퍼로지(제목)·토스페이스(이모지, 설치된 경우)</summary>
 internal static class Theme
 {
+    // 캐시는 아래 색 필드보다 먼저 만들어져야 함 (정적 필드는 적힌 순서대로 초기화)
+    private static readonly Dictionary<string, Color> HexCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<uint, SolidColorBrush> BrushCache = new();
+
     public static readonly Color Accent = Hex("#4F6BED");
     public static readonly Color AccentSoft = Hex("#E8EDFF");
     public static readonly Color Ink = Hex("#1E2228");
@@ -55,17 +59,32 @@ internal static class Theme
 
     public static Color Hex(string hex)
     {
-        try { return (Color)ColorConverter.ConvertFromString(hex.StartsWith('#') ? hex : "#" + hex); }
-        catch { return Colors.Gray; }
+        lock (HexCache)
+        {
+            if (HexCache.TryGetValue(hex, out var hit)) return hit;
+            Color c;
+            try { c = (Color)ColorConverter.ConvertFromString(hex.StartsWith('#') ? hex : "#" + hex); }
+            catch { c = Colors.Gray; }
+            if (HexCache.Count < 2048) HexCache[hex] = c;
+            return c;
+        }
     }
 
     public static SolidColorBrush Brush(string hex, double opacity = 1) => Brush(Hex(hex), opacity);
 
+    /// <summary>얼린 붓을 색마다 하나만 만들어 다시 씀 (달력을 그릴 때마다 수백 개씩 만들지 않게)</summary>
     public static SolidColorBrush Brush(Color c, double opacity = 1)
     {
-        var b = new SolidColorBrush(opacity >= 1 ? c : Color.FromArgb((byte)Math.Round(255 * Math.Clamp(opacity, 0, 1)), c.R, c.G, c.B));
-        b.Freeze();
-        return b;
+        var col = opacity >= 1 ? c : Color.FromArgb((byte)Math.Round(255 * Math.Clamp(opacity, 0, 1)), c.R, c.G, c.B);
+        uint key = (uint)(col.A << 24 | col.R << 16 | col.G << 8 | col.B);
+        lock (BrushCache)
+        {
+            if (BrushCache.TryGetValue(key, out var hit)) return hit;
+            var b = new SolidColorBrush(col);
+            b.Freeze();
+            if (BrushCache.Count < 4096) BrushCache[key] = b;
+            return b;
+        }
     }
 
     public static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";

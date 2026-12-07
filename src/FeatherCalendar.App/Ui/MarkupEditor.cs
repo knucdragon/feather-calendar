@@ -46,6 +46,23 @@ internal sealed class MarkupEditor : DockPanel
         _box.TextChanged += (_, _) => { if (!_loading) Changed?.Invoke(); };
         _box.PreviewMouseLeftButtonUp += OnClickCheck;
         _box.PreviewKeyDown += OnKey;
+        DataObject.AddPastingHandler(_box, OnPaste);
+    }
+
+    /// <summary>
+    /// 다른 프로그램(웹·한글·워드)에서 붙여 넣으면 글자만 — 남의 글꼴·색이 섞이지 않게.
+    /// 이 메모 안에서 복사한 것(형광펜 포함)은 그대로
+    /// </summary>
+    private static void OnPaste(object sender, DataObjectPastingEventArgs e)
+    {
+        if (e.DataObject.GetDataPresent(DataFormats.Xaml)) return;
+        if (e.DataObject.GetData(DataFormats.UnicodeText) is string text)
+        {
+            var plain = new DataObject();
+            plain.SetData(DataFormats.UnicodeText, text);
+            e.DataObject = plain;
+            e.FormatToApply = DataFormats.UnicodeText;
+        }
     }
 
     public RichTextBox Box => _box;

@@ -162,7 +162,7 @@ public sealed class Recurrence
             RepeatKind.Weekly => (Interval == 2 ? "격주 " : Interval > 2 ? $"{Interval}주마다 " : "매주 ")
                 + string.Join("·", (Days is { Count: > 0 } ? Days : new List<DayOfWeek> { start.DayOfWeek })
                     .OrderBy(x => ((int)x + 6) % 7).Select(x => DowNames[(int)x])) + "요일",
-            RepeatKind.Monthly => every("월") + " " + (WeekOfMonth is int w && w != 0
+            RepeatKind.Monthly => (Interval > 1 ? $"{Interval}개월마다" : "매월") + " " + (WeekOfMonth is int w && w != 0
                 ? (w > 0 ? $"{w}번째" : "마지막") + $" {DowNames[(int)start.DayOfWeek]}요일"
                 : (MonthDay ?? start.Day) == -1 ? "말일" : $"{MonthDay ?? start.Day}일"),
             RepeatKind.Yearly => every("년") + $" {start.Month}월 {start.Day}일",
@@ -174,5 +174,78 @@ public sealed class Recurrence
         if (Until is DateOnly u) text += $" ({u:yyyy.M.d}까지)";
         else if (Count is int c) text += $" ({c}회)";
         return text;
+    }
+}
+
+/// <summary>
+/// 편집 창의 '반복' 고르기 목록. 고칠 때 기존 규칙(여러 요일·간격·빠진 날·횟수)을 잃지 않도록
+/// 같은 종류를 고르면 기존 규칙을 이어받음
+/// </summary>
+public static class RecurrencePresets
+{
+    public static readonly (string Key, string Label)[] All =
+    {
+        ("none", "반복 안 함"), ("daily", "매일"), ("weekdays", "평일마다 (월~금)"), ("weekly", "매주"), ("biweekly", "격주"),
+        ("monthly", "매월 같은 날짜"), ("monthly-nth", "매월 N번째 같은 요일"), ("monthly-last", "매월 말일"), ("yearly", "매년"),
+        ("lunar", "매년 음력 같은 날"),
+    };
+
+    public static string KeyOf(Recurrence? r) => r == null ? "none" : r.Kind switch
+    {
+        RepeatKind.Daily => "daily",
+        RepeatKind.Weekdays => "weekdays",
+        RepeatKind.Weekly => r.Interval == 2 ? "biweekly" : "weekly",
+        RepeatKind.Monthly => r.WeekOfMonth is int w && w != 0 ? "monthly-nth" : r.MonthDay == -1 ? "monthly-last" : "monthly",
+        RepeatKind.Yearly => "yearly",
+        RepeatKind.LunarYearly => "lunar",
+        _ => "none",
+    };
+
+    /// <summary>그 달의 몇 번째 요일인지 (5번째면 '마지막' = -1)</summary>
+    public static int NthOf(DateOnly d)
+    {
+        int n = (d.Day - 1) / 7 + 1;
+        return n > 4 ? -1 : n;
+    }
+
+    /// <param name="key">고른 반복 종류</param>
+    /// <param name="start">(새) 시작일</param>
+    /// <param name="existing">고치기 전 규칙 (새로 만들면 null)</param>
+    /// <param name="existingStart">고치기 전 시작일</param>
+    /// <param name="until">끝나는 날 (안 정하면 null — 기존 '횟수'는 유지)</param>
+    public static Recurrence? Build(string key, DateOnly start, Recurrence? existing, DateOnly? existingStart, DateOnly? until)
+    {
+        if (key == "none") return null;
+        Recurrence r;
+        if (existing != null && KeyOf(existing) == key)
+        {
+            r = existing.Clone();
+            if (r.Kind == RepeatKind.Weekly && existingStart is DateOnly os && (r.Days == null || r.Days.Count == 0 || r.Days is { Count: 1 } && r.Days[0] == os.DayOfWeek))
+                r.Days = new List<DayOfWeek> { start.DayOfWeek };
+            if (r.Kind == RepeatKind.Monthly && r.MonthDay is int md && md > 0 && existingStart is DateOnly os2 && md == os2.Day)
+                r.MonthDay = null;
+            if (r.Kind == RepeatKind.Monthly && r.WeekOfMonth is int w && w > 0)
+                r.WeekOfMonth = NthOf(start);
+        }
+        else
+        {
+            r = key switch
+            {
+                "daily" => new Recurrence { Kind = RepeatKind.Daily },
+                "weekdays" => new Recurrence { Kind = RepeatKind.Weekdays },
+                "weekly" => new Recurrence { Kind = RepeatKind.Weekly, Days = new() { start.DayOfWeek } },
+                "biweekly" => new Recurrence { Kind = RepeatKind.Weekly, Interval = 2, Days = new() { start.DayOfWeek } },
+                "monthly" => new Recurrence { Kind = RepeatKind.Monthly },
+                "monthly-nth" => new Recurrence { Kind = RepeatKind.Monthly, WeekOfMonth = NthOf(start) },
+                "monthly-last" => new Recurrence { Kind = RepeatKind.Monthly, MonthDay = -1 },
+                "yearly" => new Recurrence { Kind = RepeatKind.Yearly },
+                "lunar" => new Recurrence { Kind = RepeatKind.LunarYearly },
+                _ => new Recurrence { Kind = RepeatKind.None },
+            };
+            if (r.Kind == RepeatKind.None) return null;
+        }
+        if (until is DateOnly u) { r.Until = u; r.Count = null; }
+        else r.Until = null;
+        return r;
     }
 }

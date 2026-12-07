@@ -171,10 +171,17 @@ internal sealed class QuickAddWindow : FeatherWindow
                         var t = target[2..];
                         int bar = t.IndexOf('|');
                         SafeClose();
-                        await _host.Google.CreateAsync(t[..bar], t[(bar + 1)..], new GoogleEventDraft
+                        var created = await _host.Google.CreateAsync(t[..bar], t[(bar + 1)..], new GoogleEventDraft
                         {
                             Summary = r.Title, Start = start, End = end, AllDay = r.Start == null, Recurrence = r.Recurrence,
                         }, CancellationToken.None);
+                        // '마감'은 구글에 없는 개념이라 깃털 쪽 덧붙임으로 남김
+                        if (r.IsDeadline && created is { Pending: false })
+                            _host.Store.Save(new AnnotationItem
+                            {
+                                Id = AnnotationItem.IdFor(created.Key), GoogleKey = created.Key, IsDeadline = true,
+                                CachedTitle = r.Title, CachedDate = r.Date,
+                            });
                     }
                     else
                     {
@@ -182,7 +189,7 @@ internal sealed class QuickAddWindow : FeatherWindow
                         {
                             Title = r.Title, Start = start, End = end, AllDay = r.Start == null, Recurrence = r.Recurrence, IsDeadline = r.IsDeadline,
                             CategoryId = catId ?? (target.StartsWith("cat:") ? target[4..] : _host.Settings.DefaultCategoryId),
-                            Reminders = r.Start == null ? new List<int>() : new List<int> { _host.Settings.DefaultEventReminder },
+                            Reminders = r.Start == null || _host.Settings.DefaultEventReminder < 0 ? new List<int>() : new List<int> { _host.Settings.DefaultEventReminder },
                         });
                     }
                     _host.Settings.QuickAddTarget = target;

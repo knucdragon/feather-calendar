@@ -207,9 +207,10 @@ internal sealed class CalendarWindow : Window
         {
             var (from, to) = VisibleRange();
             var today = DateOnly.FromDateTime(DateTime.Today);
-            var dataFrom = from < today ? from : today;
-            var dataTo = to > today ? to : today;
-            _days = _host.View.Build(dataFrom, dataTo, today);
+            // 보이는 칸만 계산 (먼 달을 볼 때 오늘까지 길게 계산하지 않음). 오늘 할 일 칸에 쓸 오늘은 따로
+            _days = _host.View.Build(from, to, today);
+            if (today < from || today > to)
+                foreach (var kv in _host.View.Build(today, today, today)) _days[kv.Key] = kv.Value;
             UIElement content = Mode == WidgetMode.Big ? BuildBig(today) : BuildMini(today);
             if (_host.PrivacyActive)
             {
@@ -536,6 +537,7 @@ internal sealed class CalendarWindow : Window
         dock.Children.Add(text);
         dock.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : $"{e.Start:HH:mm}~{e.End:HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n⚠ 다른 일정과 시간이 겹쳐요" : "")}";
         dock.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; _host.OpenEntry(e); };
+        dock.MouseLeftButtonDown += (_, ev) => { if (ev.ClickCount >= 2) ev.Handled = true; };
         MakeDraggable(dock, "ev|" + (e.Source == EntrySource.Google ? "g|" : "l|") + e.Ref + "|" + e.OccurrenceDate.ToString("yyyyMMdd"));
         return dock;
     }
@@ -558,18 +560,23 @@ internal sealed class CalendarWindow : Window
         dock.Children.Add(text);
         dock.ToolTip = t.CarriedDays > 0 ? $"{t.Item.Date:M월 d일} 할 일 — 아직 못 끝내서 오늘로 넘어왔어요" : t.CarriedDays < 0 ? "오늘로 넘어간 할 일" : t.Item.Title;
         text.MouseLeftButtonUp += (_, e) => { e.Handled = true; _host.OpenTodo(t.Item, t.ShownOn); };
+        dock.MouseLeftButtonDown += (_, e) => { if (e.ClickCount >= 2) e.Handled = true; };
         if (!t.Item.IsRecurring) MakeDraggable(dock, "todo|" + t.Item.Id);
         return dock;
     }
 
     private void MakeDraggable(FrameworkElement el, string payload)
     {
-        el.PreviewMouseLeftButtonDown += (_, e) => _dragStart = e.GetPosition(this);
+        bool armed = false;
+        el.PreviewMouseLeftButtonDown += (_, e) => { _dragStart = e.GetPosition(this); armed = true; };
+        el.PreviewMouseLeftButtonUp += (_, _) => armed = false;
+        el.MouseLeave += (_, e) => { if (e.LeftButton != MouseButtonState.Pressed) armed = false; };
         el.MouseMove += (_, e) =>
         {
-            if (e.LeftButton != MouseButtonState.Pressed) return;
+            if (!armed || e.LeftButton != MouseButtonState.Pressed) return;
             var p = e.GetPosition(this);
             if (Math.Abs(p.X - _dragStart.X) < 8 && Math.Abs(p.Y - _dragStart.Y) < 8) return;
+            armed = false;
             try { DragDrop.DoDragDrop(el, new DataObject("feather-calendar", payload), DragDropEffects.Move); }
             catch (Exception ex) { Diagnostics.Log("drag: " + ex.Message); }
         };
@@ -642,8 +649,12 @@ internal sealed class CalendarWindow : Window
         panel.Children.Add(new TextBlock { Text = "오늘 할 일", FontSize = Fs(15), FontWeight = FontWeights.Bold, Foreground = Theme.Brush(Theme.Ink), Margin = new Thickness(0, 0, 0, 6) });
         _days.TryGetValue(today, out var td);
         var todos = td?.Todos ?? new List<TodoEntry>();
-        if (todos.Count == 0)
-            panel.Children.Add(new TextBlock { Text = "오늘 할 일을 다 했어요 🎉", FontSize = Fs(12.5), Foreground = Theme.Brush(Theme.Sub), Margin = new Thickness(0, 2, 0, 6) });
+        if (todos.Count == 0 || todos.All(t => t.Done))
+            panel.Children.Add(new TextBlock
+            {
+                Text = todos.Count == 0 ? "오늘 할 일이 없어요" : "오늘 할 일을 다 했어요 🎉",
+                FontSize = Fs(12.5), Foreground = Theme.Brush(Theme.Sub), Margin = new Thickness(0, 2, 0, 6),
+            });
         foreach (var t in todos.Where(t => t.CarriedDays >= 0)) panel.Children.Add(TodoLine(t, today, Theme.Brush(Theme.Ink), Theme.Brush(Theme.Sub)));
         var add = new Border
         {
@@ -656,11 +667,11 @@ internal sealed class CalendarWindow : Window
         // 다가오는 일정 (3일)
         panel.Children.Add(new TextBlock { Text = "다가오는 일정", FontSize = Fs(14), FontWeight = FontWeights.Bold, Foreground = Theme.Brush(Theme.Ink), Margin = new Thickness(0, 16, 0, 6) });
         int shown = 0;
+        var upcoming = _host.View.Build(today, today.AddDays(3), today);
         for (int i = 0; i < 4 && shown < 10; i++)
         {
             var d = today.AddDays(i);
-            var data = _host.View.Build(d, d, today);
-            if (!data.TryGetValue(d, out var dd) || dd.Events.Count == 0) continue;
+            if (!upcoming.TryGetValue(d, out var dd) || dd.Events.Count == 0) continue;
             panel.Children.Add(new TextBlock { Text = i == 0 ? "오늘" : i == 1 ? "내일" : Theme.DateLabel(d), FontSize = Fs(11.5), Foreground = Theme.Brush(Theme.Sub), Margin = new Thickness(0, 4, 0, 2) });
             foreach (var e in dd.Events.Take(5)) { panel.Children.Add(EventLine(e, Theme.Brush(Theme.Ink), Theme.Brush(Theme.Sub))); shown++; }
         }

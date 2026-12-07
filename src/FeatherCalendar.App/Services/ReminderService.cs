@@ -91,6 +91,8 @@ internal sealed class ReminderService
         if (!_host.Settings.TodoMorningSummary || now.Hour < 7) return;
         var key = $"morning|{now:yyyyMMdd}";
         if (_fired.ContainsKey(key)) return;
+        // 발표·가림 모드 중에는 미뤘다가 풀린 뒤에 보여 줌 (일정 제목이 화면에 뜨지 않게)
+        if (_host.PrivacyActive) return;
         _fired[key] = now;
         changed = true;
         var today = DateOnly.FromDateTime(now);
@@ -106,6 +108,6 @@ internal sealed class ReminderService
         if (todos > 0) parts.Add($"할 일 {todos}개");
         if (carried > 0) parts.Add($"밀린 할 일 {carried}개");
         if (dl.Count > 0) parts.Add($"이번 주 마감 {dl.Count}개 (가장 가까운 것: {dl[0].Label} {dl[0].Title})");
-        ToastWindow.Show("좋은 아침이에요 ☀", string.Join(" · ", parts), () => _host.OpenDay(today), null, 20);
+        ToastWindow.Show(now.Hour < 12 ? "좋은 아침이에요 ☀" : "오늘 요약", string.Join(" · ", parts), () => _host.OpenDay(today), null, 20);
     }
 }

@@ -54,6 +54,19 @@ internal sealed class AppHost
         };
         Google.Changed += () => Dispatcher.BeginInvoke(new Action(ScheduleRefresh));
         Google.Problem += msg => Dispatcher.BeginInvoke(new Action(() => Toast("구글 캘린더 문제", msg, () => OpenSettings("google"))));
+        // 구글이 새 일정을 받지 않으면 내용을 잃지 않게 '내 일정'으로 보관
+        Google.InsertRejected += (draft, msg) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var ev = new EventItem
+            {
+                Title = draft.Summary, Start = draft.Start, End = draft.End, AllDay = draft.AllDay, Location = draft.Location,
+                Recurrence = draft.Recurrence, CategoryId = Settings.DefaultCategoryId,
+                Reminders = draft.Reminders ?? (draft.AllDay ? new List<int>() : new List<int> { Math.Max(0, Settings.DefaultEventReminder) }),
+                Note = string.IsNullOrWhiteSpace(draft.Description) ? null : Markup.FromPlain(draft.Description),
+            };
+            Store.Save(ev);
+            Toast("구글에 올리지 못한 일정을 '내 일정'에 보관했어요", $"{draft.Summary} — {msg}", () => OpenRef(ev.Id, DateOnly.FromDateTime(draft.Start), false));
+        }));
 
         // 1분마다: 날짜가 바뀌었는지, 발표 중인지, 구글 일정 새로 고침(5분)
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -129,8 +142,11 @@ internal sealed class AppHost
         {
             Settings.FirstRunDone = true;
             SaveSettings();
-            Toast("깃털 캘린더를 시작했어요 🪶", "날짜 칸을 두 번 누르면 메모·형광펜·할 일을 넣을 수 있어요. 구글 캘린더 연결과 기기 동기화는 설정에서 해요.",
-                () => OpenSettings("google"), new[] { new ToastWindow.ToastAction("구글 연결하기", () => OpenSettings("google")), new ToastWindow.ToastAction("동기화 켜기", () => OpenSettings("sync")) }, 40);
+            var first = new List<ToastWindow.ToastAction>();
+            if (Google.Config.IsConfigured) first.Add(new ToastWindow.ToastAction("구글 연결하기", () => OpenSettings("google")));
+            first.Add(new ToastWindow.ToastAction("동기화 켜기", () => OpenSettings("sync")));
+            Toast("깃털 캘린더를 시작했어요 🪶", $"날짜 칸을 두 번 누르면 메모·형광펜·할 일을 넣을 수 있어요. 어디서든 {Settings.Hotkeys.QuickAdd} 로 빠른 입력이 돼요.",
+                null, first, 40);
         }
         if (failed.Count > 0) Toast("단축키 일부를 등록하지 못했어요", string.Join(", ", failed) + " — 설정에서 바꿀 수 있어요", () => OpenSettings("privacy"));
         if (showToday) Calendar.GoToday();

@@ -37,64 +37,75 @@ public static class GoogleOAuth
 
     private static string B64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    private static int FreePort()
-    {
-        var l = new TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        int port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
-    }
-
+    /// <summary>
+    /// 브라우저로 구글 로그인 → 이 PC(127.0.0.1)의 임시 주소로 돌아옴.
+    /// HttpListener(관리자 권한·URL 예약 문제가 생길 수 있음) 대신 가벼운 TCP 수신으로 처리
+    /// </summary>
     public static async Task<GoogleTokens> AuthorizeAsync(HttpClient http, GoogleClientConfig cfg, Action<string> openBrowser,
         string? loginHint, CancellationToken ct)
     {
         if (!cfg.IsConfigured) throw new GoogleAuthException("구글 연결 키가 아직 없어요", false);
-        int port = FreePort();
-        var redirect = $"http://127.0.0.1:{port}/";
-        var verifier = B64Url(RandomNumberGenerator.GetBytes(32));
-        var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        var state = B64Url(RandomNumberGenerator.GetBytes(16));
-
-        using var listener = new HttpListener();
-        listener.Prefixes.Add(redirect);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
+        string redirect, verifier, code;
+        try
+        {
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            redirect = $"http://127.0.0.1:{port}/";
+            verifier = B64Url(RandomNumberGenerator.GetBytes(32));
+            var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+            var state = B64Url(RandomNumberGenerator.GetBytes(16));
 
-        var url = "https://accounts.google.com/o/oauth2/v2/auth"
-                  + "?client_id=" + Uri.EscapeDataString(cfg.ClientId)
-                  + "&redirect_uri=" + Uri.EscapeDataString(redirect)
-                  + "&response_type=code"
-                  + "&scope=" + Uri.EscapeDataString(Scopes)
-                  + "&code_challenge=" + challenge
-                  + "&code_challenge_method=S256"
-                  + "&state=" + state
-                  + "&access_type=offline&prompt=consent"
-                  + (string.IsNullOrEmpty(loginHint) ? "" : "&login_hint=" + Uri.EscapeDataString(loginHint));
-        openBrowser(url);
+            var url = "https://accounts.google.com/o/oauth2/v2/auth"
+                      + "?client_id=" + Uri.EscapeDataString(cfg.ClientId)
+                      + "&redirect_uri=" + Uri.EscapeDataString(redirect)
+                      + "&response_type=code"
+                      + "&scope=" + Uri.EscapeDataString(Scopes)
+                      + "&code_challenge=" + challenge
+                      + "&code_challenge_method=S256"
+                      + "&state=" + state
+                      + "&access_type=offline&prompt=consent"
+                      + (string.IsNullOrEmpty(loginHint) ? "" : "&login_hint=" + Uri.EscapeDataString(loginHint));
+            openBrowser(url);
 
-        var ctxTask = listener.GetContextAsync();
-        var done = await Task.WhenAny(ctxTask, Task.Delay(TimeSpan.FromMinutes(5), ct));
-        if (done != ctxTask)
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromMinutes(5));
+            while (true)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(limit.Token); }
+                catch (OperationCanceledException)
+                {
+                    throw new GoogleAuthException(ct.IsCancellationRequested ? "연결을 취소했어요" : "5분 안에 로그인하지 않아 연결을 멈췄어요", false);
+                }
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var head = await ReadHeadAsync(stream, limit.Token);
+                    var target = head.Split(' ').ElementAtOrDefault(1) ?? "/";
+                    int qi = target.IndexOf('?');
+                    var q = qi >= 0 ? ParseQuery(target[qi..]) : new Dictionary<string, string>();
+                    q.TryGetValue("code", out var gotCode);
+                    q.TryGetValue("state", out var gotState);
+                    q.TryGetValue("error", out var error);
+                    if (gotCode == null && error == null)
+                    {
+                        // 파비콘 같은 다른 요청 — 무시하고 계속 기다림
+                        await RespondAsync(stream, "404 Not Found", "", limit.Token);
+                        continue;
+                    }
+                    bool ok = gotCode != null && gotState == state && error == null;
+                    await RespondAsync(stream, "200 OK", ok ? DoneHtml : FailHtml, limit.Token);
+                    if (!ok) throw new GoogleAuthException(error == "access_denied" ? "구글 권한 허용을 취소했어요" : $"구글 로그인 실패 ({error ?? "state"})", false);
+                    code = gotCode!;
+                    break;
+                }
+            }
+        }
+        finally
         {
             listener.Stop();
-            throw new GoogleAuthException(ct.IsCancellationRequested ? "연결을 취소했어요" : "5분 안에 로그인하지 않아 연결을 멈췄어요", false);
         }
-        var ctx = await ctxTask;
-        var q = ParseQuery(ctx.Request.Url?.Query ?? "");
-        q.TryGetValue("code", out var code);
-        q.TryGetValue("state", out var gotState);
-        q.TryGetValue("error", out var error);
-        bool ok = code != null && gotState == state && error == null;
-        var html = ok
-            ? "<html><head><meta charset='utf-8'><title>깃털 캘린더</title></head><body style=\"font-family:'Pretendard','Malgun Gothic',sans-serif;text-align:center;padding-top:80px;background:#F7F8FA\"><div style='font-size:48px'>🪶</div><h2>깃털 캘린더에 구글 캘린더를 연결했어요</h2><p>이 창은 닫아도 돼요.</p></body></html>"
-            : "<html><head><meta charset='utf-8'></head><body style=\"font-family:'Pretendard','Malgun Gothic',sans-serif;text-align:center;padding-top:80px\"><h2>연결하지 못했어요</h2><p>깃털 캘린더에서 다시 시도해 주세요.</p></body></html>";
-        var bytes = Encoding.UTF8.GetBytes(html);
-        ctx.Response.ContentType = "text/html; charset=utf-8";
-        ctx.Response.ContentLength64 = bytes.Length;
-        await ctx.Response.OutputStream.WriteAsync(bytes, ct);
-        ctx.Response.Close();
-        listener.Stop();
-        if (!ok) throw new GoogleAuthException(error == "access_denied" ? "구글 권한 허용을 취소했어요" : $"구글 로그인 실패 ({error ?? "state"})", false);
 
         var form = new Dictionary<string, string>
         {
@@ -106,6 +117,38 @@ public static class GoogleOAuth
             ["code_verifier"] = verifier,
         };
         return await TokenRequest(http, form, ct);
+    }
+
+    private const string DoneHtml = "<!doctype html><html><head><meta charset='utf-8'><title>깃털 캘린더</title></head><body style=\"font-family:'Pretendard','Malgun Gothic',sans-serif;text-align:center;padding-top:80px;background:#F7F8FA;color:#1E2228\"><div style='font-size:48px'>🪶</div><h2>구글 캘린더를 연결했어요</h2><p>이 창은 닫아도 돼요.</p></body></html>";
+    private const string FailHtml = "<!doctype html><html><head><meta charset='utf-8'><title>깃털 캘린더</title></head><body style=\"font-family:'Pretendard','Malgun Gothic',sans-serif;text-align:center;padding-top:80px;color:#1E2228\"><h2>연결하지 못했어요</h2><p>깃털 캘린더에서 다시 시도해 주세요.</p></body></html>";
+
+    /// <summary>요청 머리(빈 줄까지)를 읽어 첫 줄을 돌려줌 (최대 32KB)</summary>
+    private static async Task<string> ReadHeadAsync(NetworkStream stream, CancellationToken ct)
+    {
+        var buf = new byte[4096];
+        var all = new List<byte>();
+        while (all.Count < 32 * 1024)
+        {
+            using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            t.CancelAfter(TimeSpan.FromSeconds(10));
+            int n = await stream.ReadAsync(buf, t.Token);
+            if (n <= 0) break;
+            all.AddRange(buf.AsSpan(0, n).ToArray());
+            int c = all.Count;
+            if (c >= 4 && all[c - 4] == '\r' && all[c - 3] == '\n' && all[c - 2] == '\r' && all[c - 1] == '\n') break;
+        }
+        var text = Encoding.ASCII.GetString(all.ToArray());
+        int end = text.IndexOf("\r\n", StringComparison.Ordinal);
+        return end >= 0 ? text[..end] : text;
+    }
+
+    private static async Task RespondAsync(NetworkStream stream, string status, string html, CancellationToken ct)
+    {
+        var body = Encoding.UTF8.GetBytes(html);
+        var head = Encoding.ASCII.GetBytes($"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
+        await stream.WriteAsync(head, ct);
+        if (body.Length > 0) await stream.WriteAsync(body, ct);
+        await stream.FlushAsync(ct);
     }
 
     public static async Task<GoogleTokens> RefreshAsync(HttpClient http, GoogleClientConfig cfg, string refreshToken, CancellationToken ct)

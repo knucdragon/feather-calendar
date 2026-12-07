@@ -27,6 +27,9 @@ internal sealed class EventEditorWindow : FeatherWindow
     private string? _highlight;
     private readonly StackPanel _hlRow;
     private readonly AnnotationItem? _annotation;
+    private readonly TextBlock _repeatInfo;
+    private readonly List<int> _initialReminders;
+    private readonly int _initialReminderChoice;
 
     public static void ShowNew(AppHost host, DateOnly date, TimeOnly? time, string? title = null, bool deadline = false)
     {
@@ -113,13 +116,8 @@ internal sealed class EventEditorWindow : FeatherWindow
 
         // 반복
         var rec = local?.Recurrence;
-        var repeatItems = new List<(string, string)>
-        {
-            ("반복 안 함", "none"), ("매일", "daily"), ("평일마다 (월~금)", "weekdays"), ("매주 같은 요일", "weekly"), ("격주", "biweekly"),
-            ("매월 같은 날짜", "monthly"), ("매월 N번째 같은 요일", "monthly-nth"), ("매월 말일", "monthly-last"), ("매년", "yearly"),
-        };
-        if (google == null) repeatItems.Add(("매년 음력 같은 날", "lunar"));
-        _repeat = U.Combo(repeatItems, RepeatKey(rec));
+        var repeatItems = RecurrencePresets.All.Where(x => google == null || x.Key != "lunar").Select(x => (x.Label, x.Key)).ToList();
+        _repeat = U.Combo(repeatItems, RecurrencePresets.KeyOf(rec));
         _hasUntil = new CheckBox { Content = "끝나는 날", IsChecked = rec?.Until != null, Margin = new Thickness(12, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
         _until = new DatePicker { SelectedDate = rec?.Until?.ToDateTime(TimeOnly.MinValue) ?? start.Date.AddMonths(3), Width = 140 };
         var repeatRow = U.H(_repeat, _hasUntil, _until);
@@ -128,17 +126,22 @@ internal sealed class EventEditorWindow : FeatherWindow
             _repeat.IsEnabled = google.RecurringEventId == null;
             _hasUntil.IsEnabled = _until.IsEnabled = google.RecurringEventId == null;
         }
-        root.Children.Add(U.Field("반복", repeatRow, google?.RecurringEventId != null ? "구글 반복 일정은 이 날 일정만 바뀌어요" : _occurrence != null ? "저장할 때 이 날만 바꿀지, 반복 전체를 바꿀지 물어봐요" : null));
+        _repeatInfo = new TextBlock { FontSize = 12, Foreground = Theme.Brush(Theme.Accent), Margin = new Thickness(2, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+        root.Children.Add(U.Field("반복", U.V(repeatRow, _repeatInfo), google?.RecurringEventId != null ? "구글 반복 일정은 이 날 일정만 바뀌어요" : _occurrence != null ? "저장할 때 이 날만 바꿀지, 반복 전체를 바꿀지 물어봐요" : null));
 
         // 알림
-        int rem = local?.Reminders.FirstOrDefault() ?? google?.Reminders.FirstOrDefault() ?? host.Settings.DefaultEventReminder;
-        bool noRem = local != null ? local.Reminders.Count == 0 : google != null ? google.Reminders.Count == 0 : false;
-        _reminder = U.Combo(new List<(string, int)>
+        _initialReminders = (local?.Reminders ?? google?.Reminders ?? new List<int>()).ToList();
+        bool existing = local != null || google != null;
+        int rem = existing ? (_initialReminders.Count == 0 ? -1 : _initialReminders.Min()) : host.Settings.DefaultEventReminder;
+        var remItems = new List<(string, int)>
         {
             ("알림 없음", -1), ("정각에", 0), ("5분 전", 5), ("10분 전", 10), ("15분 전", 15), ("30분 전", 30), ("1시간 전", 60),
             ("2시간 전", 120), ("하루 전", 1440), ("이틀 전", 2880), ("일주일 전", 10080),
-        }, noRem ? -1 : rem);
-        root.Children.Add(U.Field("알림", _reminder));
+        };
+        if (!remItems.Any(x => x.Item2 == rem)) remItems.Insert(1, (ReminderLabel(rem), rem));
+        _initialReminderChoice = rem;
+        _reminder = U.Combo(remItems, rem);
+        root.Children.Add(U.Field("알림", _reminder, _initialReminders.Count > 1 ? $"알림 {_initialReminders.Count}개 ({string.Join(", ", _initialReminders.OrderByDescending(x => x).Select(ReminderLabel))}) — 바꾸지 않으면 그대로 둬요" : null));
 
         (var locHost, _location) = U.Input(local?.Location ?? google?.Location ?? "", "장소 (선택)");
         root.Children.Add(U.Field("장소", locHost));
@@ -190,6 +193,11 @@ internal sealed class EventEditorWindow : FeatherWindow
 
         Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
+        _repeat.SelectionChanged += (_, _) => UpdateRepeatInfo();
+        _hasUntil.Click += (_, _) => UpdateRepeatInfo();
+        _until.SelectedDateChanged += (_, _) => UpdateRepeatInfo();
+        _startDate.SelectedDateChanged += (_, _) => UpdateRepeatInfo();
+        UpdateRepeatInfo();
         _allDay.Checked += (_, _) => UpdateTimeEnabled();
         _allDay.Unchecked += (_, _) => UpdateTimeEnabled();
         _startDate.SelectedDateChanged += (_, _) =>
@@ -214,39 +222,28 @@ internal sealed class EventEditorWindow : FeatherWindow
 
     private static FrameworkElement Space() => new Border { Width = 8 };
 
-    private static string RepeatKey(Recurrence? r) => r == null ? "none" : r.Kind switch
-    {
-        RepeatKind.Daily => "daily",
-        RepeatKind.Weekdays => "weekdays",
-        RepeatKind.Weekly => r.Interval == 2 ? "biweekly" : "weekly",
-        RepeatKind.Monthly => r.WeekOfMonth != null ? "monthly-nth" : r.MonthDay == -1 ? "monthly-last" : "monthly",
-        RepeatKind.Yearly => "yearly",
-        RepeatKind.LunarYearly => "lunar",
-        _ => "none",
-    };
+    private static string ReminderLabel(int m) =>
+        m < 0 ? "알림 없음" : m == 0 ? "정각에" : m % 1440 == 0 ? $"{m / 1440}일 전" : m % 60 == 0 ? $"{m / 60}시간 전" : $"{m}분 전";
 
+    /// <summary>고른 반복 종류로 규칙을 만듦 — 같은 종류면 기존 규칙(여러 요일·간격·빠진 날·횟수)을 이어받음</summary>
     private Recurrence? BuildRecurrence(DateOnly start)
     {
         var key = U.Selected<string>(_repeat) ?? "none";
-        if (key == "none") return null;
-        var r = key switch
+        DateOnly? until = _hasUntil.IsChecked == true && _until.SelectedDate is DateTime u ? DateOnly.FromDateTime(u) : null;
+        return RecurrencePresets.Build(key, start, _local?.Recurrence, _local != null ? DateOnly.FromDateTime(_local.Start) : null, until);
+    }
+
+    private void UpdateRepeatInfo()
+    {
+        try
         {
-            "daily" => new Recurrence { Kind = RepeatKind.Daily },
-            "weekdays" => new Recurrence { Kind = RepeatKind.Weekdays },
-            "weekly" => new Recurrence { Kind = RepeatKind.Weekly, Days = new() { start.DayOfWeek } },
-            "biweekly" => new Recurrence { Kind = RepeatKind.Weekly, Interval = 2, Days = new() { start.DayOfWeek } },
-            "monthly" => new Recurrence { Kind = RepeatKind.Monthly },
-            "monthly-nth" => new Recurrence { Kind = RepeatKind.Monthly, WeekOfMonth = (start.Day - 1) / 7 + 1 > 4 ? -1 : (start.Day - 1) / 7 + 1 },
-            "monthly-last" => new Recurrence { Kind = RepeatKind.Monthly, MonthDay = -1 },
-            "yearly" => new Recurrence { Kind = RepeatKind.Yearly },
-            "lunar" => new Recurrence { Kind = RepeatKind.LunarYearly },
-            _ => null,
-        };
-        if (r == null) return null;
-        // 기존 규칙의 빠진 날은 유지
-        if (_local?.Recurrence?.Exceptions is { Count: > 0 } ex && RepeatKey(_local.Recurrence) == key) r.Exceptions = ex.ToList();
-        if (_hasUntil.IsChecked == true && _until.SelectedDate is DateTime u) r.Until = DateOnly.FromDateTime(u);
-        return r;
+            var start = _startDate.SelectedDate is DateTime sd ? DateOnly.FromDateTime(sd) : DateOnly.FromDateTime(DateTime.Today);
+            var r = BuildRecurrence(start);
+            _repeatInfo.Text = r == null ? "" : "→ " + r.Describe(start);
+            _repeatInfo.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
+            _hasUntil.Visibility = _until.Visibility = r == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        catch { _repeatInfo.Text = ""; }
     }
 
     private void BuildHighlightRow()
@@ -339,6 +336,8 @@ internal sealed class EventEditorWindow : FeatherWindow
     private List<int> ReadReminders()
     {
         int m = U.Selected<int>(_reminder);
+        // 바꾸지 않았으면 원래 알림(여러 개일 수 있음)을 그대로 둠
+        if (m == _initialReminderChoice && (_local != null || _google != null)) return _initialReminders.ToList();
         return m < 0 ? new List<int>() : new List<int> { m };
     }
 
@@ -446,7 +445,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         SaveAnnotation(g.Key, title, start, note);
         if (g.CanEdit)
         {
-            bool includeRec = g.RecurringEventId == null && RepeatKey(null) != (U.Selected<string>(_repeat) ?? "none");
+            bool includeRec = g.RecurringEventId == null && (U.Selected<string>(_repeat) ?? "none") != "none";
             try { await _host.Google.UpdateAsync(g, Draft(title, start, end, allDay, rec), includeRec, CancellationToken.None); }
             catch (Exception ex) { Diagnostics.Log("google update: " + ex.Message); }
         }

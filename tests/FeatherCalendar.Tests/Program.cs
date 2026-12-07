@@ -91,6 +91,18 @@ Eq(D(2027, 1, 11), nth.Occurrences(D(2026, 12, 14), D(2027, 1, 1), D(2027, 1, 31
 var exc = new Recurrence { Kind = RepeatKind.Daily, Exceptions = new() { D(2026, 12, 2) } };
 Eq(2, exc.Occurrences(D(2026, 12, 1), D(2026, 12, 1), D(2026, 12, 3)).Count(), "빠진 날 건너뜀");
 Eq("매주 월·수요일", weekly.Describe(D(2026, 12, 7)), "반복 설명");
+Eq("2개월마다 15일", new Recurrence { Kind = RepeatKind.Monthly, Interval = 2 }.Describe(D(2026, 12, 15)), "2개월마다 설명");
+// 편집 창에서 같은 종류를 다시 고르면 기존 규칙(여러 요일·빠진 날·횟수)을 지킴
+var keep = new Recurrence { Kind = RepeatKind.Weekly, Days = new() { DayOfWeek.Monday, DayOfWeek.Wednesday }, Exceptions = new() { D(2026, 12, 9) }, Count = 10 };
+var kept = RecurrencePresets.Build("weekly", D(2026, 12, 7), keep, D(2026, 12, 7), null)!;
+Check(kept.Days!.Count == 2 && kept.Exceptions!.Count == 1 && kept.Count == 10, "반복 고치기: 여러 요일·빠진 날·횟수 유지");
+var moved = RecurrencePresets.Build("weekly", D(2026, 12, 8), new Recurrence { Kind = RepeatKind.Weekly, Days = new() { DayOfWeek.Monday } }, D(2026, 12, 7), null)!;
+Eq(DayOfWeek.Tuesday, moved.Days!.Single(), "반복 고치기: 요일 하나면 새 시작 요일을 따라감");
+var withUntil = RecurrencePresets.Build("weekly", D(2026, 12, 7), keep, D(2026, 12, 7), D(2027, 3, 1))!;
+Check(withUntil.Until == D(2027, 3, 1) && withUntil.Count == null, "반복 고치기: 끝나는 날을 정하면 횟수 대신");
+Eq("monthly-nth", RecurrencePresets.KeyOf(new Recurrence { Kind = RepeatKind.Monthly, WeekOfMonth = 2 }), "반복 종류 이름");
+Eq(-1, RecurrencePresets.NthOf(D(2026, 12, 29)), "다섯째 주는 '마지막'");
+Eq("RRULE:FREQ=MONTHLY;BYMONTHDAY=31", FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Monthly, MonthDay = 31 }, D(2026, 12, 31)), "구글 반복: 매월 31일");
 
 // ───────────── 표시글 ─────────────
 Section("깃털 표시글(형광펜·체크)");
@@ -224,6 +236,8 @@ var q9 = QuickParser.Parse("금요일 14:00 강의 2시간", today);
 Check(q9.Date == D(2026, 12, 11) && q9.Start == new TimeOnly(14, 0) && q9.End == new TimeOnly(16, 0), "요일 + 2시간");
 var q10 = QuickParser.Parse("매월 25일 급여일", today);
 Check(q10.Recurrence?.Kind == RepeatKind.Monthly && q10.Date == D(2026, 12, 25), "매월 25일");
+var q10b = QuickParser.Parse("매월 31일 정산", D(2026, 11, 7));
+Check(q10b.Date == D(2026, 12, 31) && q10b.Recurrence?.MonthDay == 31, "매월 31일 — 31일 없는 달은 건너뜀");
 var q11 = QuickParser.Parse("매주 수업 준비", today);
 Check(q11.Recurrence?.Kind == RepeatKind.Weekly && q11.Title.Contains("수업"), "'수업'을 수요일로 보지 않음");
 var q12 = QuickParser.Parse("2시간 동안 공부", today);
