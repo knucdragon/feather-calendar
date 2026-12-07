@@ -1,0 +1,319 @@
+using System.Globalization;
+using FeatherCalendar.Core.Calendar;
+using FeatherCalendar.Core.Model;
+using FeatherCalendar.Core.Parse;
+using FeatherCalendar.Core.Store;
+using FeatherCalendar.Core.Sync;
+using FeatherCalendar.Core.Time;
+using FeatherCalendar.Core.Util;
+
+// 깃털 캘린더 핵심 기능 자동 시험 — 실패가 하나라도 있으면 종료 코드 1
+CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("ko-KR");
+int pass = 0, fail = 0;
+var failures = new List<string>();
+
+void Check(bool cond, string name)
+{
+    if (cond) pass++;
+    else { fail++; failures.Add(name); Console.WriteLine("  ✗ " + name); }
+}
+void Eq<T>(T expected, T actual, string name)
+{
+    bool ok = EqualityComparer<T>.Default.Equals(expected, actual);
+    if (!ok) name += $" (기대 {expected}, 실제 {actual})";
+    Check(ok, name);
+}
+void Section(string s) => Console.WriteLine("■ " + s);
+DateOnly D(int y, int m, int d) => new(y, m, d);
+
+// ───────────── 음력 ─────────────
+Section("음력");
+Eq(D(2026, 2, 17), Lunar.ToSolar(2026, 1, 1), "2026 설날");
+Eq(D(2026, 9, 25), Lunar.ToSolar(2026, 8, 15), "2026 추석");
+Eq(D(2027, 2, 7), Lunar.ToSolar(2027, 1, 1), "2027 설날");
+Eq(D(2025, 10, 6), Lunar.ToSolar(2025, 8, 15), "2025 추석");
+var l = Lunar.ToLunar(D(2026, 9, 25));
+Check(l.Month == 8 && l.Day == 15 && !l.Leap, "양력→음력 추석");
+// 2025년 윤6월
+Check(Lunar.ToSolar(2025, 6, 1, leap: true) != null, "2025 윤6월 있음");
+Check(Lunar.ToSolar(2026, 6, 1, leap: true) == null, "2026 윤6월 없음");
+var leapDay = Lunar.ToSolar(2025, 6, 10, leap: true)!.Value;
+Check(Lunar.ToLunar(leapDay).Leap && Lunar.ToLunar(leapDay).Month == 6, "윤달 왕복");
+
+// ───────────── 공휴일 ─────────────
+Section("공휴일·대체공휴일");
+List<DateOnly> Subs(int y) => KoreanHolidays.ForYear(y).Where(h => h.Type == HolidayType.Substitute).Select(h => h.Date).ToList();
+var s2027 = Subs(2027);
+Eq(7, s2027.Count, "2027 대체공휴일 7일");
+foreach (var d in new[] { D(2027, 2, 9), D(2027, 5, 3), D(2027, 7, 19), D(2027, 8, 16), D(2027, 10, 4), D(2027, 10, 11), D(2027, 12, 27) })
+    Check(s2027.Contains(d), $"2027 대체 {d:M/d}");
+Check(!KoreanHolidays.IsHoliday(D(2027, 6, 7)), "2027 현충일 대체 없음");
+var s2026 = Subs(2026);
+foreach (var d in new[] { D(2026, 3, 2), D(2026, 5, 25), D(2026, 8, 17), D(2026, 10, 5) })
+    Check(s2026.Contains(d), $"2026 대체 {d:M/d}");
+Eq(4, s2026.Count, "2026 대체공휴일 4일");
+Check(KoreanHolidays.IsHoliday(D(2026, 6, 3)), "2026 지방선거일");
+Check(KoreanHolidays.IsHoliday(D(2026, 5, 1)), "2026 노동절");
+Check(KoreanHolidays.IsHoliday(D(2026, 7, 17)), "2026 제헌절");
+Check(!KoreanHolidays.IsHoliday(D(2025, 7, 17)), "2025 제헌절은 공휴일 아님");
+var s2025 = Subs(2025);
+foreach (var d in new[] { D(2025, 3, 3), D(2025, 5, 6), D(2025, 10, 8) })
+    Check(s2025.Contains(d), $"2025 대체 {d:M/d}");
+Eq(3, s2025.Count, "2025 대체공휴일 3일");
+Check(KoreanHolidays.NameOf(D(2025, 5, 5))!.Contains("부처님오신날") && KoreanHolidays.NameOf(D(2025, 5, 5))!.Contains("어린이날"), "2025.5.5 겹친 이름");
+Eq(D(2028, 10, 5), Subs(2028).FirstOrDefault(d => d.Month == 10), "2028 추석·개천절 겹침 → 10/5");
+
+// ───────────── 근무일·주차 ─────────────
+Section("근무일·주차");
+Eq(22, WorkCalendar.WorkdaysInMonth(2026, 12), "2026년 12월 근무일 (성탄절 빼고)");
+Eq(20, WorkCalendar.WorkdaysInMonth(2026, 10), "2026년 10월 근무일 (개천절 대체·한글날 빼고)");
+Eq(18, WorkCalendar.RemainingWorkdays(D(2026, 12, 7)), "12/7부터 남은 근무일");
+Eq(50, WorkCalendar.IsoWeek(D(2026, 12, 7)), "ISO 주차");
+Eq((12, 2), WorkCalendar.MonthWeek(D(2026, 12, 7)), "12월 2주차");
+
+// ───────────── 반복 ─────────────
+Section("반복 규칙");
+var weekly = new Recurrence { Kind = RepeatKind.Weekly, Days = new() { DayOfWeek.Monday, DayOfWeek.Wednesday } };
+var occ = weekly.Occurrences(D(2026, 12, 7), D(2026, 12, 1), D(2026, 12, 20)).ToList();
+Eq(4, occ.Count, "매주 월·수 2주 = 4번");
+Eq(D(2026, 12, 9), occ[1], "두 번째는 수요일");
+var monthly31 = new Recurrence { Kind = RepeatKind.Monthly };
+Eq(7, monthly31.Occurrences(D(2026, 1, 31), D(2026, 1, 1), D(2026, 12, 31)).Count(), "31일 매월 (31일 있는 달만)");
+var lastDay = new Recurrence { Kind = RepeatKind.Monthly, MonthDay = -1 };
+Eq(D(2026, 2, 28), lastDay.Occurrences(D(2026, 1, 31), D(2026, 2, 1), D(2026, 2, 28)).Single(), "매월 말일 2월");
+var count3 = new Recurrence { Kind = RepeatKind.Daily, Count = 3 };
+Eq(1, count3.Occurrences(D(2026, 12, 1), D(2026, 12, 3), D(2026, 12, 31)).Count(), "횟수 제한은 시작일부터 셈");
+var lunarYear = new Recurrence { Kind = RepeatKind.LunarYearly };
+var lunarOcc = lunarYear.Occurrences(D(2025, 10, 6), D(2026, 1, 1), D(2027, 12, 31)).ToList();
+Check(lunarOcc.Contains(D(2026, 9, 25)) && lunarOcc.Count == 2, "음력 매년 (추석)");
+var nth = new Recurrence { Kind = RepeatKind.Monthly, WeekOfMonth = 2 };
+Eq(D(2027, 1, 11), nth.Occurrences(D(2026, 12, 14), D(2027, 1, 1), D(2027, 1, 31)).Single(), "매월 둘째 월요일");
+var exc = new Recurrence { Kind = RepeatKind.Daily, Exceptions = new() { D(2026, 12, 2) } };
+Eq(2, exc.Occurrences(D(2026, 12, 1), D(2026, 12, 1), D(2026, 12, 3)).Count(), "빠진 날 건너뜀");
+Eq("매주 월·수요일", weekly.Describe(D(2026, 12, 7)), "반복 설명");
+
+// ───────────── 표시글 ─────────────
+Section("깃털 표시글(형광펜·체크)");
+var mk = "[ ] 보고서 {h:yellow}꼭{/h} 쓰기\n[x] {b}굵게{/b} {{괄호}\n평범";
+var lines = Markup.Parse(mk);
+Eq(3, lines.Count, "줄 수");
+Eq(false, lines[0].Check, "체크 안 함");
+Eq(true, lines[1].Check, "체크 함");
+Check(lines[0].Runs.Any(r => r.Highlight == "yellow" && r.Text == "꼭"), "형광펜 덩이");
+Check(lines[1].Runs.Any(r => r.Bold && r.Text == "굵게"), "굵게 덩이");
+Eq(mk, Markup.Serialize(lines), "왕복 그대로");
+Eq("☐ 보고서 꼭 쓰기\n☑ 굵게 {괄호}\n평범", Markup.ToPlain(mk), "일반 글");
+Check(Markup.ToggleCheck(mk, 0).StartsWith("[x] "), "체크 켜기");
+Eq("{{a}", Markup.FromPlain("{a}"), "중괄호 이스케이프");
+
+// ───────────── 저장소 ─────────────
+Section("저장소(휴지통·변경 이력·되돌리기)");
+var tmp = Path.Combine(Path.GetTempPath(), "fc-test-" + Guid.NewGuid().ToString("N")[..8]);
+var store = new DataStore(Path.Combine(tmp, "a"), "dev-a");
+store.Load();
+store.EnsureDefaults();
+Eq(3, store.Live<CategoryItem>().Count, "기본 분류 3개");
+var ev = new EventItem { Title = "주간회의", Start = new DateTime(2026, 12, 7, 10, 0, 0), End = new DateTime(2026, 12, 7, 11, 0, 0), CategoryId = CategoryItem.Work };
+store.Save(ev);
+var ev2 = store.Get<EventItem>(ev.Id)!.Clone() as EventItem;
+ev2!.Title = "주간회의(변경)";
+store.Save(ev2);
+Eq("주간회의(변경)", store.Get<EventItem>(ev.Id)!.Title, "고친 내용");
+Eq(1, store.HistoryOf(ev.Id).Count, "이력 1건");
+Eq("주간회의", (store.HistoryOf(ev.Id)[0].ToItem() as EventItem)!.Title, "이력은 고치기 전 내용");
+store.Undo();
+Eq("주간회의", store.Get<EventItem>(ev.Id)!.Title, "되돌리기");
+store.Delete(ev.Id);
+Check(store.Get<EventItem>(ev.Id) == null, "지우면 안 보임");
+Check(store.Trash().Any(t => t.Id == ev.Id), "휴지통에 있음");
+store.Restore(ev.Id);
+Check(store.Get<EventItem>(ev.Id) != null, "휴지통에서 되살림");
+store.Flush();
+store.Save(new TodoItem { Title = "두 번째 저장" });
+store.Flush();
+var reopened = new DataStore(Path.Combine(tmp, "a"), "dev-a");
+reopened.Load();
+Check(reopened.Get<EventItem>(ev.Id) != null, "다시 열어도 그대로");
+Check(reopened.HistoryOf(ev.Id).Count >= 3, "이력도 파일에 남음");
+// 깨진 파일 → .bak 복구
+File.WriteAllText(Path.Combine(tmp, "a", "items.json"), "{깨짐");
+var recovered = new DataStore(Path.Combine(tmp, "a"), "dev-a");
+recovered.Load();
+Check(recovered.Count > 0, "깨진 파일은 .bak에서 복구");
+
+// ───────────── 동기화 ─────────────
+Section("자체 동기화(암호화·충돌)");
+var code = SyncCrypto.NewCode();
+Eq(29, code.Length, "코드 모양 (25자 + 하이픈 4)");
+var cryptoA = new SyncCrypto(code);
+var cryptoB = new SyncCrypto(code.ToLowerInvariant().Replace("-", " "));
+Eq(cryptoA.SpaceId, cryptoB.SpaceId, "같은 코드 → 같은 공간");
+var enc = cryptoA.Encrypt("x1", "{\"a\":1}");
+Eq("{\"a\":1}", cryptoB.Decrypt("x1", enc), "복호화");
+Check(cryptoB.Decrypt("x2", enc) == null, "다른 항목에 옮겨 붙이면 못 읽음");
+Check(new SyncCrypto(SyncCrypto.NewCode()).Decrypt("x1", enc) == null, "다른 코드로는 못 읽음");
+Check(!enc.Contains("\"a\""), "서버에는 암호문만");
+
+var server = new FakeRemote();
+var sa = new DataStore(Path.Combine(tmp, "sa"), "dev-a"); sa.Load(); sa.EnsureDefaults();
+var sb = new DataStore(Path.Combine(tmp, "sb"), "dev-b"); sb.Load(); sb.EnsureDefaults();
+var engA = new SyncEngine(sa, server, cryptoA);
+var engB = new SyncEngine(sb, server, cryptoB);
+var memo = new DayMemoItem { Id = DayMemoItem.IdFor(D(2026, 12, 7)), Date = D(2026, 12, 7), Text = "A가 쓴 메모" };
+sa.Save(memo);
+var todo = new TodoItem { Title = "보고서", Date = D(2026, 12, 8) };
+sa.Save(todo);
+await engA.SyncOnceAsync(default);
+Eq(0, sa.DirtyCount, "A 올리기 끝");
+await engB.SyncOnceAsync(default);
+Eq("A가 쓴 메모", sb.Get<DayMemoItem>(memo.Id)?.Text, "B가 받음");
+Check(sb.Get<TodoItem>(todo.Id) != null, "할 일도 받음");
+Eq(3, sb.Live<CategoryItem>().Count, "같은 아이디 기본 분류는 하나로");
+// B가 고침 → A가 받음
+var tb = (TodoItem)sb.Get<TodoItem>(todo.Id)!.Clone();
+tb.Done = true;
+sb.Save(tb);
+await engB.SyncOnceAsync(default);
+await engA.SyncOnceAsync(default);
+Check(sa.Get<TodoItem>(todo.Id)!.Done, "A에 완료 반영");
+// 동시에 고침 → 나중 것이 이기고, 진 쪽은 이력에
+var ma = (DayMemoItem)sa.Get<DayMemoItem>(memo.Id)!.Clone(); ma.Text = "A가 고침";
+sa.Save(ma);
+Thread.Sleep(20);
+var mb = (DayMemoItem)sb.Get<DayMemoItem>(memo.Id)!.Clone(); mb.Text = "B가 나중에 고침";
+sb.Save(mb);
+await engA.SyncOnceAsync(default);
+var rep = await engB.SyncOnceAsync(default);
+Eq("B가 나중에 고침", sb.Get<DayMemoItem>(memo.Id)!.Text, "B는 자기 것 유지");
+Check(rep!.Conflicts.Count == 1, "충돌 1건 알림");
+Check(sb.HistoryOf(memo.Id).Any(h => h.Reason == "conflict" && (h.ToItem() as DayMemoItem)!.Text == "A가 고침"), "A 내용은 B 이력에");
+await engA.SyncOnceAsync(default);
+Eq("B가 나중에 고침", sa.Get<DayMemoItem>(memo.Id)!.Text, "A도 나중 것으로");
+Check(sa.HistoryOf(memo.Id).Any(h => h.Reason == "conflict"), "A의 밀린 내용은 A 이력에");
+// 지우기 전파
+sa.Delete(todo.Id);
+await engA.SyncOnceAsync(default);
+await engB.SyncOnceAsync(default);
+Check(sb.Get<TodoItem>(todo.Id) == null, "지우기 전파");
+Check(server.AllData().All(d => !d.Contains("보고서")), "서버에 글자 그대로 없음");
+// 다른 코드 공간은 섞이지 않음
+var sc = new DataStore(Path.Combine(tmp, "sc"), "dev-c"); sc.Load();
+await new SyncEngine(sc, server, new SyncCrypto(SyncCrypto.NewCode())).SyncOnceAsync(default);
+Eq(0, sc.Count, "다른 코드 공간은 비어 있음");
+
+// ───────────── 빠른 입력 ─────────────
+Section("빠른 입력(한국어 문장)");
+var today = D(2026, 12, 7); // 월요일
+var q1 = QuickParser.Parse("내일 오후 3시 주간회의", today);
+Check(q1.Kind == QuickKind.Event && q1.Date == D(2026, 12, 8) && q1.Start == new TimeOnly(15, 0) && q1.Title == "주간회의", "내일 오후 3시");
+var q2 = QuickParser.Parse("다음주 화요일 10시~12시 투자심의위원회", today);
+Check(q2.Date == D(2026, 12, 15) && q2.Start == new TimeOnly(10, 0) && q2.End == new TimeOnly(12, 0) && q2.Title == "투자심의위원회", "다음주 화요일 범위");
+var q3 = QuickParser.Parse("할일 사업계획서 마감 12/15", today);
+Check(q3.Kind == QuickKind.Todo && q3.Date == D(2026, 12, 15) && q3.IsDeadline, "할 일 마감");
+var q4 = QuickParser.Parse("매주 월요일 9시 팀회의 #업무", today);
+Check(q4.Recurrence?.Kind == RepeatKind.Weekly && q4.Start == new TimeOnly(9, 0) && q4.Category == "업무" && q4.Title == "팀회의", "매주 월요일 + 분류");
+var q5 = QuickParser.Parse("음력 3월 5일 어머니 생신 매년", today);
+Check(q5.Recurrence?.Kind == RepeatKind.LunarYearly && q5.Lunar && q5.Title.Contains("어머니 생신"), "음력 매년");
+var q6 = QuickParser.Parse("3시 반 치과", today);
+Check(q6.Start == new TimeOnly(15, 30) && q6.Date == today, "3시 반 → 15:30");
+var q7 = QuickParser.Parse("12월 24일 저녁 7시 가족 식사", today);
+Check(q7.Date == D(2026, 12, 24) && q7.Start == new TimeOnly(19, 0) && q7.Title == "가족 식사", "12월 24일 저녁 7시");
+var q8 = QuickParser.Parse("우유 사기", today);
+Check(q8.Kind == QuickKind.Todo && q8.Title == "우유 사기", "날짜 없으면 할 일");
+var q9 = QuickParser.Parse("금요일 14:00 강의 2시간", today);
+Check(q9.Date == D(2026, 12, 11) && q9.Start == new TimeOnly(14, 0) && q9.End == new TimeOnly(16, 0), "요일 + 2시간");
+var q10 = QuickParser.Parse("매월 25일 급여일", today);
+Check(q10.Recurrence?.Kind == RepeatKind.Monthly && q10.Date == D(2026, 12, 25), "매월 25일");
+var q11 = QuickParser.Parse("매주 수업 준비", today);
+Check(q11.Recurrence?.Kind == RepeatKind.Weekly && q11.Title.Contains("수업"), "'수업'을 수요일로 보지 않음");
+var q12 = QuickParser.Parse("2시간 동안 공부", today);
+Check(q12.Start == null, "'2시간'을 2시로 보지 않음");
+
+// ───────────── 화면 자료 ─────────────
+Section("날짜 칸 자료(이월·겹침·마감·알림·범위)");
+var vs = new DataStore(Path.Combine(tmp, "v"), "dev-v"); vs.Load(); vs.EnsureDefaults();
+var settings = new DeviceSettings();
+vs.Save(new TodoItem { Title = "밀린 일", Date = D(2026, 12, 3), CategoryId = CategoryItem.Work });
+vs.Save(new TodoItem { Title = "끝낸 일", Date = D(2026, 12, 3), Done = true });
+vs.Save(new TodoItem { Title = "매일 운동", Date = D(2026, 12, 1), Recurrence = new Recurrence { Kind = RepeatKind.Daily }, DoneDates = new() { D(2026, 12, 7) } });
+vs.Save(new EventItem { Title = "회의1", Start = new DateTime(2026, 12, 7, 10, 0, 0), End = new DateTime(2026, 12, 7, 11, 0, 0), CategoryId = CategoryItem.Work });
+vs.Save(new EventItem { Title = "회의2", Start = new DateTime(2026, 12, 7, 10, 30, 0), End = new DateTime(2026, 12, 7, 12, 0, 0), CategoryId = CategoryItem.Personal });
+vs.Save(new EventItem { Title = "도약 신청 마감", Start = new DateTime(2026, 12, 10), End = new DateTime(2026, 12, 11), AllDay = true, IsDeadline = true, CategoryId = CategoryItem.Work });
+var view = new CalendarView(vs, null, settings);
+var data = view.Build(D(2026, 12, 1), D(2026, 12, 31), today);
+var d7 = data[today];
+Check(d7.Todos.Any(t => t.Item.Title == "밀린 일" && t.CarriedDays == 4), "못 끝낸 일 오늘로 이월(4일)");
+Check(!d7.Todos.Any(t => t.Item.Title == "끝낸 일"), "끝낸 일은 이월 안 함");
+Check(d7.Todos.Any(t => t.Item.Title == "매일 운동" && t.Done), "반복 할 일 오늘 완료");
+Check(data[D(2026, 12, 8)].Todos.Any(t => t.Item.Title == "매일 운동" && !t.Done), "반복 할 일 내일은 안 함");
+Check(d7.Events.Count(e => e.Overlaps) == 2, "겹치는 일정 2개 표시");
+Eq(1, view.FindOverlaps(new DateTime(2026, 12, 7, 11, 30, 0), new DateTime(2026, 12, 7, 12, 30, 0), null).Count, "새 일정 겹침 경고");
+Check(data[D(2026, 12, 25)].IsHoliday && !data[D(2026, 12, 25)].IsWorkday, "성탄절");
+var dls = view.UpcomingDeadlines(today);
+Check(dls.Any(x => x.Title == "도약 신청 마감" && x.DaysLeft == 3 && x.Label == "D-3"), "마감 D-3");
+var due = view.DueReminders(new DateTime(2026, 12, 7, 8, 59, 0), new DateTime(2026, 12, 7, 9, 55, 0));
+Check(due.Any(r => r.Kind == "deadline" && r.Title.StartsWith("D-3")), "마감 3일 전 9시 알림");
+Check(due.Any(r => r.Kind == "event" && r.Title == "회의1"), "회의1 10분 전 알림");
+settings.HiddenCategoryIds.Add(CategoryItem.Work);
+var scoped = new CalendarView(vs, null, settings).Build(today, today, today)[today];
+Check(!scoped.Events.Any(e => e.Title == "회의1") && scoped.Events.Any(e => e.Title == "회의2"), "기기별 보기 범위(업무 숨김)");
+Check(!scoped.Todos.Any(t => t.Item.Title == "밀린 일"), "숨긴 분류 할 일도 숨김");
+
+// ───────────── 검색 ─────────────
+Section("통합 검색(초성)");
+settings.HiddenCategoryIds.Clear();
+vs.Save(new DayMemoItem { Id = DayMemoItem.IdFor(today), Date = today, Text = "주간보고 {h:yellow}초안{/h} 정리" });
+vs.Save(new NoteItem { Text = "[ ] 고결 특허 목록 확인" });
+Check(SearchEngine.Search("주간보고", vs, null, settings).Any(h => h.Kind == "메모"), "글자 검색");
+Check(SearchEngine.Search("ㅈㄱㅂㄱ", vs, null, settings).Any(h => h.Kind == "메모"), "초성 검색");
+Check(SearchEngine.Search("특허", vs, null, settings).Any(h => h.IsNote), "메모지 검색");
+Check(SearchEngine.Search("회의", vs, null, settings).Count >= 2, "일정 검색");
+Check(Hangul.Matches("투자 심의 위원회", "투자심의"), "띄어쓰기 무시");
+
+try { Directory.Delete(tmp, true); } catch { }
+
+Console.WriteLine();
+Console.WriteLine($"통과 {pass} · 실패 {fail}");
+if (fail > 0)
+{
+    Console.WriteLine("실패 목록:");
+    foreach (var f in failures) Console.WriteLine(" - " + f);
+}
+return fail == 0 ? 0 : 1;
+
+/// <summary>시험용 가짜 서버 (Firestore와 같은 규칙: 서버 시각·버전 조건부 쓰기)</summary>
+sealed class FakeRemote : ISyncRemote
+{
+    private readonly Dictionary<(string, string), RemoteDoc> _docs = new();
+    private long _tick = 1_000_000;
+    private DateTime Now() => new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(_tick++);
+
+    public IEnumerable<string> AllData() => _docs.Values.Select(d => d.Data);
+
+    public Task<IReadOnlyList<RemoteDoc>> PullSinceAsync(string space, DateTime? since, CancellationToken ct)
+    {
+        var s = since ?? DateTime.MinValue;
+        IReadOnlyList<RemoteDoc> r = _docs.Where(kv => kv.Key.Item1 == space && kv.Value.ServerTimeUtc >= s)
+            .Select(kv => kv.Value).OrderBy(d => d.ServerTimeUtc).ToList();
+        return Task.FromResult(r);
+    }
+
+    public Task<IReadOnlyList<PushResult>> PushAsync(string space, IReadOnlyList<PushDoc> docs, CancellationToken ct)
+    {
+        var res = new List<PushResult>();
+        foreach (var d in docs)
+        {
+            _docs.TryGetValue((space, d.Id), out var cur);
+            bool ok = d.PreconditionUpdateTime == null ? cur == null : cur != null && cur.UpdateTime == d.PreconditionUpdateTime;
+            if (!ok) { res.Add(new PushResult(d.Id, false, null, true, "precondition")); continue; }
+            var now = Now();
+            var ut = now.ToString("o");
+            _docs[(space, d.Id)] = new RemoteDoc(d.Id, d.Data, ut, now, d.Deleted, d.Device);
+            res.Add(new PushResult(d.Id, true, ut, false, null));
+        }
+        return Task.FromResult<IReadOnlyList<PushResult>>(res);
+    }
+
+    public Task<RemoteDoc?> GetAsync(string space, string id, CancellationToken ct) =>
+        Task.FromResult(_docs.TryGetValue((space, id), out var d) ? d : null);
+}
