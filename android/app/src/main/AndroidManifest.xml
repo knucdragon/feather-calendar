@@ -64,6 +64,9 @@
             android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- 자동 점검용 위젯 미리 보기 (밖에서 열 수 없음) -->
+        <activity android:name=".ui.PreviewActivity" android:exported="false" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
         <receiver android:name=".widget.MonthWidget" android:exported="false" android:label="@string/widget_month">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

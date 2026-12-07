@@ -100,7 +100,7 @@ object QuickParser {
             val days = ArrayList<DayOfWeek>()
             val body = m.group().substring(g(m, 1).length)
             val dm = p("([일월화수목금토])(?:요일|(?=\\s?[,·/、]))").matcher(body)
-            while (dm.find()) dow(dm.group(1))?.let { if (it !in days) days.add(it) }
+            while (dm.find()) dow(dm.group(1) ?: continue)?.let { if (it !in days) days.add(it) }
             val interval = if (g(m, 1) == "격주") 2 else if (gs(m, 2)) g(m, 2).toInt() else 1
             r.recurrence = rec(RepeatKind.Weekly).also { it.days = days; it.interval = interval }
             return cut(s, m)
