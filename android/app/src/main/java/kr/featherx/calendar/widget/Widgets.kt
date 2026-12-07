@@ -261,7 +261,8 @@ class MonthWidget : AppWidgetProvider() {
                 cv.setViewVisibility(R.id.sub, View.VISIBLE)
             } else cv.setViewVisibility(R.id.sub, View.GONE)
 
-            // 일정·할 일
+            // 일정·할 일 (공휴일·음력 줄이 있으면 그만큼 한 줄 덜)
+            val lines = if (subText != null && !other && lines >= 2) lines - 1 else lines
             val sb = SpannableStringBuilder()
             if (day != null && !other) {
                 val entries = ArrayList<(SpannableStringBuilder) -> Unit>()
