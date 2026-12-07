@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FeatherCalendar</AssemblyName>
+    <RootNamespace>FeatherCalendar.App</RootNamespace>
+    <ApplicationIcon>..\..\res\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>FeatherCalendar.App.Program</StartupObject>
+    <Product>깃털 캘린더</Product>
+    <Company>깃털x</Company>
+    <Copyright>깃털x</Copyright>
+    <Version>0.1.0</Version>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <TieredPGO>true</TieredPGO>
+    <NoWarn>$(NoWarn);CA1416;WFO1000;WFAC010</NoWarn>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FeatherCalendar.Core\FeatherCalendar.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\fonts\*.*">
+      <Link>fonts\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+    <Resource Include="..\..\res\app.ico">
+      <Link>app.ico</Link>
+    </Resource>
+  </ItemGroup>
+
+</Project>

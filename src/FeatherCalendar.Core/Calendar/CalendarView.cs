@@ -135,7 +135,7 @@ public sealed class CalendarView
                             Source = EntrySource.Local, Title = ev.Title, Start = occ.Start, End = occ.End, AllDay = ev.AllDay,
                             Color = ColorFor(ev, cats, ev.Color, "#3B82F6"), Location = ev.Location, IsDeadline = ev.IsDeadline,
                             Recurring = ev.Recurrence is { IsNone: false }, Ref = ev.Id, OccurrenceDate = DateOnly.FromDateTime(occ.Start),
-                            Reminders = ev.Reminders, HasNote = !string.IsNullOrWhiteSpace(ev.Note),
+                            Reminders = ev.Reminders, HasNote = !string.IsNullOrWhiteSpace(ev.Note), Highlight = ev.Highlight,
                             CalendarName = ev.CategoryId != null && cats.TryGetValue(ev.CategoryId, out var cc) ? cc.Name : "내 일정",
                         });
 

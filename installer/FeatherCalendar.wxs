@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 깃털 캘린더 설치 파일 (사용자별 설치, 관리자 권한 불필요 — 회사 PC에서도 설치 가능) -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="깃털 캘린더" Manufacturer="깃털x" Version="$(var.Version)"
+           UpgradeCode="5F1DD38A-C147-4E67-8015-59814D235CEA" Scope="perUser" Language="1042" Codepage="949">
+    <SummaryInformation Description="깃털 캘린더 설치" Manufacturer="깃털x" Codepage="949" />
+    <MajorUpgrade DowngradeErrorMessage="더 새로운 깃털 캘린더가 이미 설치되어 있습니다." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon" SourceFile="$(var.SrcDir)\res\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsDir" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="FeatherCalendar">
+          <Directory Id="FontsDir" Name="fonts" />
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="AppFiles">
+      <Component Id="MainExe" Directory="INSTALLFOLDER" Guid="DE0ACC51-F682-4E27-AF9F-8946E11C868C">
+        <File Id="MainExeFile" Source="$(var.BinDir)\FeatherCalendar.exe" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+        <RemoveFolder Id="RmInstall" Directory="INSTALLFOLDER" On="uninstall" />
+      </Component>
+      <Component Id="Fonts" Directory="FontsDir" Guid="F237C186-D95A-4D5A-979B-4AC7B0C7C802">
+        <File Id="PtRegular" Source="$(var.SrcDir)\fonts\Pretendard-Regular.otf" KeyPath="no" />
+        <File Id="PtMedium" Source="$(var.SrcDir)\fonts\Pretendard-Medium.otf" KeyPath="no" />
+        <File Id="PtSemiBold" Source="$(var.SrcDir)\fonts\Pretendard-SemiBold.otf" KeyPath="no" />
+        <File Id="PtLicense" Source="$(var.SrcDir)\fonts\Pretendard-LICENSE.txt" KeyPath="no" />
+        <File Id="PlExtraBold" Source="$(var.SrcDir)\fonts\Paperlogy-8ExtraBold.ttf" KeyPath="no" />
+        <File Id="PlLicense" Source="$(var.SrcDir)\fonts\Paperlogy-LICENSE.txt" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="Fonts" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RmFonts" Directory="FontsDir" On="uninstall" />
+      </Component>
+      <Component Id="StartMenu" Directory="ProgramMenuFolder" Guid="03F75BD2-A15B-4164-9BC5-509D89CF98CB">
+        <Shortcut Id="StartMenuShortcut" Name="깃털 캘린더" Description="바탕화면 캘린더 — 구글 캘린더·메모·형광펜·할 일"
+                  Target="[INSTALLFOLDER]FeatherCalendar.exe" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <!-- 윈도를 켜면 바탕화면에 달력이 바로 뜨게 -->
+      <Component Id="AutoStart" Directory="INSTALLFOLDER" Guid="418ADF02-DFA2-47F4-A035-BF10E9E4FBE8">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="FeatherCalendar" Type="string"
+                       Value="&quot;[INSTALLFOLDER]FeatherCalendar.exe&quot; /startup" KeyPath="yes" />
+      </Component>
+      <Component Id="ProgramsDirCleanup" Directory="ProgramsDir" Guid="E07C7328-F8A2-4C20-9DBC-564AE079F3AC">
+        <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="ProgramsDir" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RmPrograms" Directory="ProgramsDir" On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="깃털 캘린더" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+
+    <!-- 업데이트·제거할 때 떠 있는 깃털 캘린더를 닫고(자료는 저장), 설치가 끝나면 바로 실행 -->
+    <CustomAction Id="QuitRunning" FileRef="MainExeFile" ExeCommand="/quit" Execute="immediate" Return="ignore" />
+    <CustomAction Id="LaunchApp" FileRef="MainExeFile" ExeCommand="/show" Execute="immediate" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="QuitRunning" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="LaunchApp" After="InstallFinalize" Condition="NOT REMOVE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

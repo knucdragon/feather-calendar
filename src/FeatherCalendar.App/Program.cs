@@ -1,0 +1,288 @@
+using System.IO.Pipes;
+using System.Text;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using FeatherCalendar.App.Ui;
+using FeatherCalendar.App.Windows;
+
+namespace FeatherCalendar.App;
+
+internal static class Program
+{
+    private static string PipeName => "FeatherCalendar-" + Environment.UserName;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        var dataDir = Environment.GetEnvironmentVariable("FEATHER_CALENDAR_DATA")
+                      ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FeatherCalendar");
+        if (args.Length >= 2 && args[0] == "/smoke") return Smoke.Run(args[1]);
+
+        using var mutex = new Mutex(true, "Local\\FeatherCalendar-" + Environment.UserName, out bool first);
+        if (!first)
+        {
+            Send(args.Length == 0 ? "/show" : string.Join(' ', args));
+            if (args.Contains("/quit"))
+            {
+                // 설치 파일이 파일을 바꾸기 전에 완전히 꺼질 때까지 기다림 (최대 15초)
+                try { if (mutex.WaitOne(15000)) mutex.ReleaseMutex(); }
+                catch (AbandonedMutexException) { }
+            }
+            return 0;
+        }
+        if (args.Contains("/quit")) return 0; // 떠 있는 것이 없음
+
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var host = new AppHost(dataDir);
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            Diagnostics.Log("UI 오류: " + e.Exception);
+            e.Handled = true;
+        };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Diagnostics.Log("치명적 오류: " + e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Diagnostics.Log("작업 오류: " + e.Exception.Message); e.SetObserved(); };
+        app.Startup += (_, _) =>
+        {
+            host.Start(showToday: !args.Contains("/startup"));
+            StartPipeServer(host);
+        };
+        app.SessionEnding += (_, _) => { host.Store.Flush(); host.SaveSettings(); };
+        app.Exit += (_, _) => { host.Store.Flush(); host.Google.Flush(); };
+        app.Run();
+        return 0;
+    }
+
+    private static void Send(string message)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
+            client.Connect(2000);
+            var bytes = Encoding.UTF8.GetBytes(message);
+            client.Write(bytes, 0, bytes.Length);
+        }
+        catch { }
+    }
+
+    private static void StartPipeServer(AppHost host)
+    {
+        var t = new Thread(() =>
+        {
+            while (true)
+            {
+                try
+                {
+                    using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1);
+                    server.WaitForConnection();
+                    using var ms = new MemoryStream();
+                    server.CopyTo(ms);
+                    var msg = Encoding.UTF8.GetString(ms.ToArray());
+                    host.Dispatcher.BeginInvoke(new Action(() => Handle(host, msg)));
+                }
+                catch (Exception ex)
+                {
+                    Diagnostics.Log("pipe: " + ex.Message);
+                    Thread.Sleep(1000);
+                }
+            }
+        }) { IsBackground = true, Name = "FeatherCalendarPipe" };
+        t.Start();
+    }
+
+    private static void Handle(AppHost host, string msg)
+    {
+        if (msg.Contains("/quit")) host.Quit();
+        else if (msg.Contains("/quickadd")) host.OpenQuickAdd();
+        else if (msg.Contains("/settings")) host.OpenSettings(null);
+        else host.ShowCalendarToday();
+    }
+}
+
+/// <summary>
+/// 자동 빌드에서 쓰는 화면 점검: 시험용 자료를 넣고 창들을 그림 파일로 그려 저장한 뒤 끝냄.
+/// 표시글 편집기 왕복도 확인 (형광펜·체크 상자가 저장 후 그대로인지)
+/// </summary>
+internal static class Smoke
+{
+    public static int Run(string outDir)
+    {
+        Directory.CreateDirectory(outDir);
+        var dataDir = Path.Combine(outDir, "data");
+        if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);
+        var log = new StringBuilder();
+        int code = 0;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) => { log.AppendLine("UI 오류: " + e.Exception); code = 2; e.Handled = true; };
+        app.Startup += (_, _) =>
+        {
+            try
+            {
+                var host = new AppHost(dataDir);
+                Seed(host);
+                host.Settings.FirstRunDone = true;
+                host.Start(false);
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+                timer.Tick += (_, _) =>
+                {
+                    timer.Stop();
+                    try { code = Shoot(host, outDir, log) ? code : 3; }
+                    catch (Exception ex) { log.AppendLine("촬영 오류: " + ex); code = 4; }
+                    File.WriteAllText(Path.Combine(outDir, "smoke.log"), log.ToString());
+                    host.Quit();
+                };
+                timer.Start();
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("시작 오류: " + ex);
+                code = 5;
+                File.WriteAllText(Path.Combine(outDir, "smoke.log"), log.ToString());
+                app.Shutdown();
+            }
+        };
+        app.Run();
+        Console.WriteLine(log.ToString());
+        return code;
+    }
+
+    private static void Seed(AppHost host)
+    {
+        var s = host.Store;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        DateTime At(int addDays, int h, int m = 0) => today.AddDays(addDays).ToDateTime(new TimeOnly(h, m));
+        s.Save(new EventItem { Title = "주간 업무 회의", Start = At(0, 10), End = At(0, 11), CategoryId = CategoryItem.Work, Recurrence = new Recurrence { Kind = RepeatKind.Weekly } });
+        s.Save(new EventItem { Title = "고결 투자 검토", Start = At(0, 10, 30), End = At(0, 12), CategoryId = CategoryItem.Work, Location = "3층 회의실" });
+        s.Save(new EventItem { Title = "창업도약패키지 신청 마감", Start = today.AddDays(3).ToDateTime(TimeOnly.MinValue), End = today.AddDays(4).ToDateTime(TimeOnly.MinValue), AllDay = true, IsDeadline = true, CategoryId = CategoryItem.Work });
+        s.Save(new EventItem { Title = "가족 저녁", Start = At(2, 19), End = At(2, 21), CategoryId = CategoryItem.Family, Highlight = "pink" });
+        s.Save(new EventItem { Title = "어머니 생신", Start = today.AddDays(9).ToDateTime(TimeOnly.MinValue), End = today.AddDays(10).ToDateTime(TimeOnly.MinValue), AllDay = true, CategoryId = CategoryItem.Family, Recurrence = new Recurrence { Kind = RepeatKind.LunarYearly } });
+        s.Save(new TodoItem { Title = "사업계획서 초안", Date = today.AddDays(-2), CategoryId = CategoryItem.Work });
+        s.Save(new TodoItem { Title = "주간보고 작성", Date = today, CategoryId = CategoryItem.Work, Recurrence = new Recurrence { Kind = RepeatKind.Weekly } });
+        s.Save(new TodoItem { Title = "우유 사기", Date = today, CategoryId = CategoryItem.Personal, Done = true });
+        s.Save(new TodoItem { Title = "논문 계획서 수정", Date = today.AddDays(5), CategoryId = CategoryItem.Personal, IsDeadline = true });
+        s.Save(new DayMemoItem { Id = DayMemoItem.IdFor(today), Date = today, Text = "{h:yellow}오후 2시{/h} 도약 사업 회의 자료 {b}꼭{/b} 챙기기\n[ ] 참석자 명단\n[x] 회의실 예약" });
+        s.Save(new HighlightItem { Id = HighlightItem.IdFor(today.AddDays(3)), Date = today.AddDays(3), Color = "orange" });
+        s.Save(new HighlightItem { Id = HighlightItem.IdFor(today.AddDays(6)), Date = today.AddDays(6), Color = "sky" });
+        s.Save(new NoteItem { Text = "[ ] 고결 특허 목록 확인\n[ ] 한동대 협약서 {h:green}검토{/h}\n[x] MFST 지분 서류", Color = "yellow" });
+        s.Flush();
+    }
+
+    private static bool Save(Visual v, double w, double h, string path, StringBuilder log)
+    {
+        try
+        {
+            if (v is FrameworkElement fe)
+            {
+                fe.Measure(new Size(w, h));
+                fe.Arrange(new Rect(0, 0, w, h));
+                fe.UpdateLayout();
+            }
+            var rtb = new RenderTargetBitmap((int)Math.Ceiling(w), (int)Math.Ceiling(h), 96, 96, PixelFormats.Pbgra32);
+            // 투명 창은 바탕화면 대신 사진 같은 배경 위에 그려 봄
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen())
+            {
+                var bg = new LinearGradientBrush(Color.FromRgb(0x3A, 0x6E, 0x8F), Color.FromRgb(0xC9, 0xD8, 0xC5), 30);
+                dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
+                dc.DrawRectangle(new VisualBrush(v), null, new Rect(0, 0, w, h));
+            }
+            rtb.Render(dv);
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = File.Create(path);
+            enc.Save(fs);
+            log.AppendLine("그림 저장: " + Path.GetFileName(path));
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log.AppendLine($"그림 실패 {Path.GetFileName(path)}: {ex}");
+            return false;
+        }
+    }
+
+    private static bool Shoot(AppHost host, string outDir, StringBuilder log)
+    {
+        bool ok = true;
+        // 1) 큰 달력
+        var cal = host.Calendar!;
+        cal.Width = 1500; cal.Height = 900;
+        cal.Render();
+        ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "1-big.png"), log);
+        // 2) 가림 모드
+        host.Settings.PrivacyOn = true;
+        cal.Render();
+        ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "2-privacy.png"), log);
+        host.Settings.PrivacyOn = false;
+        // 3) 작은 위젯
+        host.ToggleMode();
+        host.Calendar!.Render();
+        ok &= Save((Visual)host.Calendar.Content, 380, 760, Path.Combine(outDir, "3-mini.png"), log);
+        host.ToggleMode();
+        // 4) 창들
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        host.OpenDay(today);
+        host.NewEvent(today, new TimeOnly(10, 15));
+        host.OpenSettings("sync");
+        host.OpenSearch();
+        host.OpenQuickAdd();
+        int n = 4;
+        foreach (Window w in Application.Current.Windows)
+        {
+            if (w is CalendarWindow || w is ToastWindow || w is NoteWindow || w.Content is not Visual vis) continue;
+            if (w is SearchWindow sw && sw.Content is FrameworkElement)
+            {
+                // 검색어를 넣어 결과 모양 확인
+                var box = FindChild<TextBox>(sw);
+                if (box != null) { box.Text = "ㅈㄱ"; }
+            }
+            if (w is QuickAddWindow qa)
+            {
+                var box = FindChild<TextBox>(qa);
+                if (box != null) box.Text = "다음주 화요일 오후 3시~5시 투자심의위원회 #업무";
+            }
+            DoEvents();
+            double ww = double.IsNaN(w.Width) ? 600 : w.Width, hh = double.IsNaN(w.Height) || w.Height < 100 ? 700 : w.Height;
+            ok &= Save(vis, ww, hh, Path.Combine(outDir, $"{n++}-{w.GetType().Name}.png"), log);
+        }
+        // 5) 메모지
+        foreach (Window w in Application.Current.Windows)
+            if (w is NoteWindow nw && nw.Content is Visual nv)
+                ok &= Save(nv, 260, 240, Path.Combine(outDir, "9-note.png"), log);
+
+        // 6) 표시글 편집기 왕복
+        var sample = "[ ] 할 일 {h:yellow}형광펜{/h} {b}굵게{/b}\n[x] 끝낸 일\n{u}밑줄{/u} {s}취소{/s} 보통";
+        var ed = new MarkupEditor(sample);
+        var back = ed.GetMarkup();
+        log.AppendLine(back == sample ? "표시글 왕복: 같음" : $"표시글 왕복: 다름\n  원래: {sample}\n  결과: {back}");
+        if (back != sample) ok = false;
+
+        // 7) 아이콘 위치·바탕화면 밝기 읽기 (실패해도 계속)
+        try { log.AppendLine($"바탕화면 아이콘 {Native.DesktopIcons.GetIconRects().Count}개 읽음"); } catch (Exception ex) { log.AppendLine("아이콘 읽기 실패: " + ex.Message); }
+        log.AppendLine($"공휴일 {KoreanHolidays.NameOf(new DateOnly(2027, 2, 9))} · 항목 {host.Store.Count}개");
+        return ok;
+    }
+
+    private static void DoEvents()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+        Thread.Sleep(250);
+        var frame2 = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => frame2.Continue = false));
+        Dispatcher.PushFrame(frame2);
+    }
+
+    private static T? FindChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        int n = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < n; i++)
+        {
+            var c = VisualTreeHelper.GetChild(root, i);
+            if (c is T t) return t;
+            var r = FindChild<T>(c);
+            if (r != null) return r;
+        }
+        return null;
+    }
+}

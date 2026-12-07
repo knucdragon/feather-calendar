@@ -1,0 +1,114 @@
+name: 빌드·시험·설치 파일
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ "README.md", "docs/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: 버전 정하기
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "0.1.$($env:GITHUB_RUN_NUMBER)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: 핵심 기능 자동 시험 (공휴일·음력·반복·저장소·동기화·빠른 입력·검색)
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          dotnet run --project tests/FeatherCalendar.Tests -c Release
+          if ($LASTEXITCODE -ne 0) { throw "핵심 기능 시험 실패" }
+
+      - name: 구글 연결 키 넣기 (저장소 비밀값이 있을 때만)
+        shell: pwsh
+        env:
+          GCID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GCSECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          if ($env:GCID) {
+            $c = "namespace FeatherCalendar.App;`ninternal static class BuildSecrets`n{`n    public const string GoogleClientId = `"$($env:GCID)`";`n    public const string GoogleClientSecret = `"$($env:GCSECRET)`";`n}`n"
+            Set-Content -Path src/FeatherCalendar.App/BuildSecrets.cs -Value $c -Encoding utf8
+            echo "구글 연결 키: 넣음"
+          } else { echo "::warning title=구글 연결 키::저장소 비밀값 GOOGLE_CLIENT_ID가 없어 설정 화면에서 키를 넣어야 해요" }
+
+      - name: 빌드 (단일 실행 파일, 자체 포함)
+        shell: pwsh
+        run: |
+          dotnet publish src/FeatherCalendar.App/FeatherCalendar.App.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=true `
+            -p:DebugType=none -p:Version=${{ steps.ver.outputs.version }} -o publish
+          if ($LASTEXITCODE -ne 0) { throw "빌드 실패" }
+          Get-ChildItem publish -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - name: 화면 점검 (시험 자료로 창을 그려 그림으로 저장)
+        id: smoke
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $out = "$PWD\smoke"
+          $p = Start-Process -FilePath publish\FeatherCalendar.exe -ArgumentList "/smoke", "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "화면 점검이 3분 안에 끝나지 않음" }
+          Get-Content "$out\smoke.log" -Encoding utf8 -ErrorAction SilentlyContinue
+          Get-Content "$out\data\log.txt" -Encoding utf8 -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "화면 점검 실패 (코드 $($p.ExitCode))" }
+
+      - name: 화면 점검 결과를 smoke 브랜치에 올림
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path smoke)) { exit 0 }
+          Remove-Item smoke\data -Recurse -Force -ErrorAction SilentlyContinue
+          Set-Location smoke
+          git init -q -b smoke
+          git config user.name "github-actions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "화면 점검 ${{ steps.ver.outputs.version }} (${{ github.sha }})"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" smoke
+
+      - name: MSI 만들기 (WiX)
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix build installer/FeatherCalendar.wxs -arch x64 `
+            -d Version=${{ steps.ver.outputs.version }} -d SrcDir=$PWD -d BinDir=$PWD/publish `
+            -o dist/FeatherCalendar-${{ steps.ver.outputs.version }}.msi
+          if ($LASTEXITCODE -ne 0) { throw "MSI 만들기 실패" }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: 결과물 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: FeatherCalendar-${{ steps.ver.outputs.version }}
+          path: dist/*.msi
+
+      - name: 릴리스로 올리기
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $smoke = if ("${{ steps.smoke.outcome }}" -eq "success") { "화면 점검 통과" } else { "화면 점검 확인 필요" }
+          gh release create "v$v" dist/*.msi --title "깃털 캘린더 $v" --notes "자동 빌드 · 핵심 기능 시험 통과 · $smoke" --prerelease

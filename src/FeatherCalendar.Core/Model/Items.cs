@@ -62,6 +62,8 @@ public sealed class EventItem : SyncItem
     public List<int> Reminders { get; set; } = new() { 10 };
     /// <summary>마감 일정 — D-day 띠와 단계 알림 대상</summary>
     public bool IsDeadline { get; set; }
+    /// <summary>일정 형광펜 (선택)</summary>
+    public string? Highlight { get; set; }
 
     public override string KindLabel => IsDeadline ? "마감" : "일정";
     public override string DisplayTitle => Title;

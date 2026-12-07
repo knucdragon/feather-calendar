@@ -87,6 +87,10 @@ public sealed class DeviceSettings
     public bool ShowNotes { get; set; } = true;
     public string DefaultCategoryId { get; set; } = Model.CategoryItem.Personal;
     public bool ShowUncategorized { get; set; } = true;
+    /// <summary>마지막으로 일정을 넣은 곳 ("cat:분류" 또는 "g:계정|달력")</summary>
+    public string? LastEventTarget { get; set; }
+    /// <summary>빠른 입력 기본 저장 곳 (비면 LastEventTarget)</summary>
+    public string? QuickAddTarget { get; set; }
 
     // 가림 모드
     public bool PrivacyOn { get; set; }
