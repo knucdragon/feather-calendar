@@ -270,7 +270,7 @@ internal sealed class SettingsWindow : FeatherWindow
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.IsEnabled = cfg.IsConfigured;
         p.Children.Add(add);
-        p.Children.Add(U.Hint("누르면 기본 브라우저가 열려요. 구글 로그인 뒤 '확인되지 않은 앱' 화면이 나오면 [고급] → [깃털 캘린더(으)로 이동]을 눌러 주세요 (가족·팀용 앱이라 구글 심사를 받지 않았어요)."));
+        p.Children.Add(U.Hint("누르면 기본 브라우저가 열려요. 구글 로그인 뒤 '확인되지 않은 앱' 화면이 나오면 [고급] → [깃털x(으)로 이동(안전하지 않음)]을 눌러 주세요 (팀 안에서 쓰는 앱이라 구글 심사를 받지 않았어요)."));
         if (cfg.IsConfigured)
         {
             var keys = KeyFields();
