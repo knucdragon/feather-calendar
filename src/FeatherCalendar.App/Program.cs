@@ -409,6 +409,7 @@ internal static class Smoke
         // 7) 아이콘 위치·바탕화면 밝기 읽기 (실패해도 계속)
         try { log.AppendLine($"바탕화면 아이콘 {Native.DesktopIcons.GetIconRects().Count}개 읽음"); } catch (Exception ex) { log.AppendLine("아이콘 읽기 실패: " + ex.Message); }
         log.AppendLine($"공휴일 {KoreanHolidays.NameOf(new DateOnly(2027, 2, 9))} · 항목 {host.Store.Count}개");
+        log.AppendLine($"구글 연결 키: {(host.Google.Config.IsConfigured ? "들어 있음" : "없음 (설정에서 넣어야 함)")}");
         log.AppendLine($"달력 그리기 {CalendarWindow.RenderCount}번 · 자리 잡기 {CalendarWindow.PlaceCount}번 · 배율 알림 {CalendarWindow.DpiChangedCount}번 · 화면 바뀜 알림 {CalendarWindow.DisplayChangeCount}번");
         return ok;
     }
