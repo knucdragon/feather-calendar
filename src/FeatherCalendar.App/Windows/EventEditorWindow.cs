@@ -73,7 +73,11 @@ internal sealed class EventEditorWindow : FeatherWindow
             int at = rest.LastIndexOf('@');
             var id = at >= 0 ? rest[..at] : rest;
             DateOnly? occ = at >= 0 && DateOnly.TryParseExact(rest[(at + 1)..], "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var o) ? o : null;
-            if (host.Store.Get<EventItem>(id) is EventItem item) { ShowLocal(host, item, occ); return; }
+            if (host.Store.Get<EventItem>(id) is EventItem item)
+            {
+                new EventEditorWindow(host, item, null, occ, occ ?? DateOnly.FromDateTime(item.Start), null, null, false, d).ShowAndFocus();
+                return;
+            }
         }
         // 원래 일정이 없어졌으면 새 일정으로 이어 씀
         host.Drafts.Remove(d.Key);
@@ -337,11 +341,14 @@ internal sealed class EventEditorWindow : FeatherWindow
         _lastStart = ParseTime(_startTime.Text) ?? new TimeOnly(9, 0);
 
         // ── 작성 중 자동 저장: 쓰는 동안 임시 보관, 저장 안 하고 닫으면 물어봄, 꺼져도 다음에 이어 쓰기
-        var key = local != null ? $"event:{local.Id}@{(_occurrence ?? DateOnly.FromDateTime(local.Start)):yyyyMMdd}"
+        // 반복 일정은 그날 것만 따로(@날짜), 한 번뿐인 일정은 아이디만 — 다른 곳에서 날짜가 바뀌어도 쓰던 내용을 찾을 수 있게
+        var key = local != null ? (_occurrence is DateOnly od ? $"event:{local.Id}@{od:yyyyMMdd}" : $"event:{local.Id}")
             : google != null ? "gevent:" + google.Key
             : draft?.Key ?? "event:new:" + Ids.New();
         _keeper = new DraftKeeper(host, this, key, "event", Capture, () => _title.Text.Trim(), Save);
         draft ??= isNew ? null : host.Drafts.Get(key);
+        // 예전 이름표로 보관된 것을 불러왔으면 새 이름표로 옮김 (같은 내용이 두 번 남지 않게)
+        if (draft != null && draft.Key != key) host.Drafts.Remove(draft.Key);
         _keeper.Start(recaptureOnLoad: draft == null);
         if (draft != null)
         {
@@ -353,8 +360,9 @@ internal sealed class EventEditorWindow : FeatherWindow
                 {
                     _keeper.Finish();
                     Close();
-                    if (local != null) ShowLocal(host, local, occurrence);
-                    else if (google != null) ShowGoogle(host, google);
+                    // 그사이 다른 기기에서 바뀌었을 수 있으니 저장소의 지금 내용으로 다시 엶
+                    if (local != null) { if (host.Store.Get<EventItem>(local.Id) is EventItem now) ShowLocal(host, now, occurrence); }
+                    else if (google != null) ShowGoogle(host, host.Google.Find(google.Key) ?? google);
                 }, "GhostPill", "저장하지 않은 내용을 지우고 원래 일정으로");
             }
             root.Children.Insert(0, U.Notice(Emo.Floppy, "저장하지 못한 내용을 불러왔어요",

@@ -103,6 +103,9 @@ Check(withUntil.Until == D(2027, 3, 1) && withUntil.Count == null, "반복 고�
 Eq("monthly-nth", RecurrencePresets.KeyOf(new Recurrence { Kind = RepeatKind.Monthly, WeekOfMonth = 2 }), "반복 종류 이름");
 Eq(-1, RecurrencePresets.NthOf(D(2026, 12, 29)), "다섯째 주는 '마지막'");
 Eq("RRULE:FREQ=MONTHLY;BYMONTHDAY=31", FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Monthly, MonthDay = 31 }, D(2026, 12, 31)), "구글 반복: 매월 31일");
+Eq("RRULE:FREQ=DAILY;UNTIL=20270131", FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Daily, Until = D(2027, 1, 31) }, D(2027, 1, 1), allDay: true), "구글 반복: 종일 일정 끝나는 날은 날짜로");
+var untilUtc = TimeZoneInfo.ConvertTimeToUtc(new DateTime(2027, 1, 31, 23, 59, 59, DateTimeKind.Unspecified), TimeZoneInfo.Local).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+Eq("RRULE:FREQ=DAILY;UNTIL=" + untilUtc, FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Daily, Until = D(2027, 1, 31) }, D(2027, 1, 1)), "구글 반복: 시간 일정 끝나는 날은 그날 밤 끝(UTC)");
 
 // ───────────── 기기 설정 저장 ─────────────
 Section("기기 설정 저장");
@@ -255,6 +258,18 @@ var q11 = QuickParser.Parse("매주 수업 준비", today);
 Check(q11.Recurrence?.Kind == RepeatKind.Weekly && q11.Title.Contains("수업"), "'수업'을 수요일로 보지 않음");
 var q12 = QuickParser.Parse("2시간 동안 공부", today);
 Check(q12.Start == null, "'2시간'을 2시로 보지 않음");
+// 이상한 입력에도 멈추지 않음
+foreach (var odd in new[] { "매월 0일 정산", "매월 45일 정산", "이번 달 0일 회의", "다음 달 40일 회의", "음력 13월 5일 제사", "음력 0월 0일", "10:75~11:00 회의", "2월 30일 회의", "99시간 동안 작업 오후 3시" })
+{
+    try
+    {
+        var qo = QuickParser.Parse(odd, today);
+        if (qo.Recurrence != null) _ = qo.Recurrence.Occurrences(qo.Date, qo.Date, qo.Date.AddMonths(3)).Count();
+        Check(true, $"이상한 입력 '{odd}' 처리");
+    }
+    catch (Exception ex) { Check(false, $"이상한 입력 '{odd}' → {ex.GetType().Name}"); }
+}
+Check(new Recurrence { Kind = RepeatKind.Monthly, MonthDay = 0 }.Occurrences(today, today, today.AddMonths(2)).Count() == 0, "매월 0일 규칙이 들어와도 멈추지 않음");
 Eq("오후 3시~5시", QuickResult.TimeRange(new TimeOnly(15, 0), new TimeOnly(17, 0)), "시간 범위: 오후 한 번만");
 Eq("오전 11시~오후 1시 30분", QuickResult.TimeRange(new TimeOnly(11, 0), new TimeOnly(13, 30)), "시간 범위: 오전~오후");
 

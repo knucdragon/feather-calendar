@@ -164,7 +164,7 @@ internal sealed class TodoEditorWindow : FeatherWindow
             Apply(draft);
             Button? undo = null;
             if (item != null)
-                undo = U.Btn("원래대로", () => { _keeper.Finish(); Close(); ShowEdit(host, item); }, "GhostPill", "저장하지 않은 내용을 지우고 원래 할 일로");
+                undo = U.Btn("원래대로", () => { _keeper.Finish(); Close(); if (host.Store.Get<TodoItem>(item.Id) is TodoItem now) ShowEdit(host, now); }, "GhostPill", "저장하지 않은 내용을 지우고 원래 할 일로");
             root.Children.Insert(0, U.Notice(Emo.Floppy, "저장하지 못한 내용을 불러왔어요",
                 $"{draft.SavedUtc.ToLocalTime():M월 d일 HH:mm}까지 쓰던 그대로예요. 저장을 눌러야 반영돼요", undo));
         }

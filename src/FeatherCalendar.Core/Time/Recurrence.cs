@@ -144,7 +144,7 @@ public sealed class Recurrence
         }
         int md = MonthDay ?? start.Day;
         if (md == -1) return new DateOnly(year, month, dim);
-        if (md > dim) return null;
+        if (md < 1 || md > dim) return null;
         return new DateOnly(year, month, md);
     }
 

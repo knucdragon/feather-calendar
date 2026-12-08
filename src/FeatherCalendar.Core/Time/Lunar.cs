@@ -42,9 +42,15 @@ public static class Lunar
 
     public static int DaysInMonth(int year, int month, bool leap = false)
     {
-        int idx = MonthIndex(year, month, leap);
-        if (idx < 1) return 0;
-        return Cal.GetDaysInMonth(year, idx);
+        // 없는 달(13월 등)·표 밖의 해는 0 (예외로 멈추지 않게)
+        if (month < 1 || month > 12) return 0;
+        try
+        {
+            int idx = MonthIndex(year, month, leap);
+            if (idx < 1) return 0;
+            return Cal.GetDaysInMonth(year, idx);
+        }
+        catch (ArgumentOutOfRangeException) { return 0; }
     }
 
     /// <summary>음력 → 양력. 없는 날(30일이 없는 달 등)이면 null</summary>

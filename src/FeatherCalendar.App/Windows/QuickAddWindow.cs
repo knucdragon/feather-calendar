@@ -174,7 +174,17 @@ internal sealed class QuickAddWindow : Window
     /// <summary>닫히는 중에 다시 닫으면 WPF가 오류를 내므로 한 번만</summary>
     private void SafeClose() { if (!_closed && !_closing) Close(); }
 
-    private QuickResult Parse() => _aiResult ?? QuickParser.Parse(_box.Text, _baseDate);
+    /// <summary>해석 — 혹시 해석기에서 문제가 나도 창이 멈추지 않게 글 전체를 제목으로</summary>
+    private QuickResult Parse()
+    {
+        if (_aiResult != null) return _aiResult;
+        try { return QuickParser.Parse(_box.Text, _baseDate); }
+        catch (Exception ex)
+        {
+            Diagnostics.Log("quickparse: " + ex.Message);
+            return new QuickResult { Title = _box.Text.Trim(), Date = _baseDate };
+        }
+    }
 
 
     private void UpdatePreview()

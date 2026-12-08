@@ -122,7 +122,8 @@ public static class QuickParser
         return r;
     }
 
-    private static DateOnly SafeDate(int y, int m, int d) => new(y, m, Math.Min(d, DateTime.DaysInMonth(y, m)));
+    /// <summary>그 달에 없는 날은 가까운 날로 (0일 → 1일, 31일 → 말일)</summary>
+    private static DateOnly SafeDate(int y, int m, int d) => new(y, m, Math.Clamp(d, 1, DateTime.DaysInMonth(y, m)));
 
     private static DayOfWeek? Dow(string ko)
     {
@@ -153,7 +154,9 @@ public static class QuickParser
         { r.Recurrence = new Recurrence { Kind = RepeatKind.Monthly, MonthDay = -1 }; return Cut(s, m); }
         if ((m = Regex.Match(s, @"(매월|매달)\s?(\d{1,2})\s?일", O)).Success)
         {
-            r.Recurrence = new Recurrence { Kind = RepeatKind.Monthly, MonthDay = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) };
+            int md = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+            // 0일·45일처럼 없는 날은 '매월'(시작한 날과 같은 날)로 — 없는 날로 두면 일정이 한 번도 안 보이거나 멈춤
+            r.Recurrence = new Recurrence { Kind = RepeatKind.Monthly, MonthDay = md is >= 1 and <= 31 ? md : null };
             return Cut(s, m);
         }
         if ((m = Regex.Match(s, @"(매월|매달)", O)).Success)
@@ -296,7 +299,7 @@ public static class QuickParser
             var p2 = m.Groups[6].Success && m.Groups[6].Value.Length > 0 ? m.Groups[6].Value : (m.Groups[1].Value.Length > 0 ? m.Groups[1].Value : null);
             var (h2, mi2) = TimeOf(p2 ?? "", m.Groups[7].Value, m.Groups[8].Value, m.Groups[9].Value, m.Groups[10].Value);
             if (m.Groups[1].Value.Length == 0 && h2 < h1 && h2 + 12 < 24 && ToHourRaw(m.Groups[7].Value) <= 12) h2 += 12;
-            if (h1 < 24 && h2 < 24)
+            if (h1 < 24 && h2 < 24 && m1 < 60 && mi2 < 60)
             {
                 r.Start = new TimeOnly(h1, m1);
                 r.End = new TimeOnly(h2, mi2);

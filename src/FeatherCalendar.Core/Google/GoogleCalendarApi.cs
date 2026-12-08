@@ -76,7 +76,7 @@ public sealed class GoogleEventDraft
         }
         if (includeRecurrence)
         {
-            var rule = GoogleRrule.From(Recurrence, DateOnly.FromDateTime(Start));
+            var rule = GoogleRrule.From(Recurrence, DateOnly.FromDateTime(Start), AllDay);
             o["recurrence"] = rule == null ? new JsonArray() : new JsonArray(rule);
         }
         o["reminders"] = Reminders == null
@@ -111,7 +111,8 @@ public static class GoogleRrule
 
     public static bool Supported(Recurrence? r) => r == null || r.Kind != RepeatKind.LunarYearly;
 
-    public static string? From(Recurrence? r, DateOnly start)
+    /// <param name="allDay">종일 일정이면 끝나는 날을 날짜로, 시간 일정이면 그날 밤 23:59:59(이 PC 시간)를 UTC로 바꿔 적음</param>
+    public static string? From(Recurrence? r, DateOnly start, bool allDay = false)
     {
         if (r == null || r.Kind == RepeatKind.None || r.Kind == RepeatKind.LunarYearly) return null;
         var sb = new StringBuilder("RRULE:");
@@ -131,7 +132,18 @@ public static class GoogleRrule
             case RepeatKind.Yearly: sb.Append("FREQ=YEARLY"); break;
         }
         if (r.Interval > 1 && r.Kind != RepeatKind.Weekdays) sb.Append(";INTERVAL=").Append(r.Interval);
-        if (r.Until is DateOnly u) sb.Append(";UNTIL=").Append(u.ToString("yyyyMMdd", CultureInfo.InvariantCulture)).Append("T235959Z");
+        if (r.Until is DateOnly u)
+        {
+            // 'T235959Z'로 쓰면 한국 시간으로 다음 날 오전 9시 전 일정까지 들어가 버림 → 이 PC 시간의 그날 끝을 UTC로
+            sb.Append(";UNTIL=");
+            if (allDay) sb.Append(u.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+            else
+            {
+                var localEnd = DateTime.SpecifyKind(u.ToDateTime(new TimeOnly(23, 59, 59)), DateTimeKind.Unspecified);
+                var utc = TimeZoneInfo.ConvertTimeToUtc(localEnd, TimeZoneInfo.Local);
+                sb.Append(utc.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture));
+            }
+        }
         else if (r.Count is int c) sb.Append(";COUNT=").Append(c);
         return sb.ToString();
     }

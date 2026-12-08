@@ -262,7 +262,7 @@ public sealed class GoogleService
                 changed = true;
                 LastError = null;
             }
-            catch (GoogleAuthException) { }
+            catch (GoogleAuthException) { lock (_gate) _tokens.Remove(acc.Email); } // 다음에 새 토큰으로 다시
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
@@ -421,7 +421,8 @@ public sealed class GoogleService
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
-                    if (ex is GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized }) lock (_gate) _tokens.Remove(acc.Email);
+                    // 구글이 로그인이 풀렸다고 하면 받아 둔 접근 토큰을 버려 다음에 새로 받게 함 (안 버리면 만료될 때까지 계속 실패)
+                    if (ex is GoogleAuthException or GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized }) lock (_gate) _tokens.Remove(acc.Email);
                     // 인터넷·응답 시간·사용량 제한·로그인 문제는 나중에 다시
                     bool transient = ex is HttpRequestException or OperationCanceledException or TimeoutException or IOException or GoogleAuthException
                         or GoogleApiException { Retryable: true } or GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized };
