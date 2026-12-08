@@ -50,7 +50,12 @@ jobs:
           GCSECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           if ($env:GCID) {
-            $c = "namespace FeatherCalendar.App;`ninternal static class BuildSecrets`n{`n    public const string GoogleClientId = `"$($env:GCID)`";`n    public const string GoogleClientSecret = `"$($env:GCSECRET)`";`n}`n"
+            # 붙여 넣을 때 섞인 앞뒤 빈칸·줄바꿈·따옴표를 걸러 냄 (키가 깨지지 않게)
+            $id = ($env:GCID -replace '[\s"]', '')
+            $sec = ($env:GCSECRET -replace '[\s"]', '')
+            if (-not $id.EndsWith(".apps.googleusercontent.com")) { throw "GOOGLE_CLIENT_ID 형식이 이상해요 (….apps.googleusercontent.com 이어야 함)" }
+            if ($sec.Length -lt 20) { throw "GOOGLE_CLIENT_SECRET이 비었거나 너무 짧아요" }
+            $c = "namespace FeatherCalendar.App;`ninternal static class BuildSecrets`n{`n    public const string GoogleClientId = `"$id`";`n    public const string GoogleClientSecret = `"$sec`";`n}`n"
             Set-Content -Path src/FeatherCalendar.App/BuildSecrets.cs -Value $c -Encoding utf8
             echo "구글 연결 키: 넣음"
           } else { echo "::warning title=구글 연결 키::저장소 비밀값 GOOGLE_CLIENT_ID가 없어 설정 화면에서 키를 넣어야 해요" }
