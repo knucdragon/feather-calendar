@@ -86,7 +86,7 @@ internal sealed class ToastWindow : Window
         var card = new Border
         {
             Background = Theme.Brush(Theme.Surface), CornerRadius = new CornerRadius(20), Padding = new Thickness(14, 12, 12, 14),
-            BorderBrush = Theme.Brush(Theme.LineStrong), BorderThickness = new Thickness(1), Margin = new Thickness(14), Effect = Theme.Shadow(24, 5, 0.18),
+            BorderBrush = Theme.Brush(Theme.LineStrong), BorderThickness = new Thickness(1), Margin = new Thickness(14),
             Child = dock, Cursor = onClick != null ? Cursors.Hand : null,
         };
         if (onClick != null)
@@ -96,7 +96,7 @@ internal sealed class ToastWindow : Window
                 U.Run(onClick);
                 Close();
             };
-        Content = card;
+        Content = U.Floating(card, Theme.Shadow(24, 5, 0.18));
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
         _timer.Tick += (_, _) => { if (!IsMouseOver) Close(); };
         MouseLeave += (_, _) => { _timer.Stop(); _timer.Interval = TimeSpan.FromSeconds(4); _timer.Start(); };

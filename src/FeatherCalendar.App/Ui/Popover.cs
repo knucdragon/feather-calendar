@@ -32,14 +32,14 @@ internal static class Popover
     }
 
     /// <summary>떠 있는 카드 모양 (화면 점검에서도 씀)</summary>
-    public static Border Card(UIElement content)
+    public static FrameworkElement Card(UIElement content)
     {
-        var card = new Border
+        var face = new Border
         {
             Background = Theme.Brush(Theme.Surface), BorderBrush = Theme.Brush(Theme.LineStrong), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(18), Padding = new Thickness(10), Margin = new Thickness(12, 4, 12, 16),
-            Effect = Theme.Shadow(20, 4, 0.14), Child = content,
+            CornerRadius = new CornerRadius(18), Padding = new Thickness(10), Margin = new Thickness(12, 4, 12, 16), Child = content,
         };
+        var card = U.Floating(face, Theme.Shadow(20, 4, 0.14));
         TextElement.SetFontFamily(card, Theme.Body);
         TextElement.SetFontSize(card, 13);
         TextElement.SetForeground(card, Theme.Brush(Theme.Ink));

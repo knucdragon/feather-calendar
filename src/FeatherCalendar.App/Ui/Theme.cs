@@ -357,13 +357,17 @@ internal static class Theme
                      FontSize="{TemplateBinding FontSize}" Foreground="{TemplateBinding Foreground}" CaretBrush="#4F6BED"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" VerticalOffset="4" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade"
                    IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}">
-              <Border Background="#FFFFFF" BorderBrush="#E8E2D8" BorderThickness="1" CornerRadius="14" Padding="5" Margin="0,0,10,12"
-                      MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.13"/></Border.Effect>
-                <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                  <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
-                </ScrollViewer>
-              </Border>
+              <Grid Margin="0,0,10,12" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                <!-- 그림자는 뒤판에만 (글자 판에 그림자를 걸면 글자가 회색조로 흐려짐) -->
+                <Border Background="#FFFFFF" CornerRadius="14" IsHitTestVisible="False">
+                  <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.13"/></Border.Effect>
+                </Border>
+                <Border Background="#FFFFFF" BorderBrush="#E8E2D8" BorderThickness="1" CornerRadius="14" Padding="5" RenderOptions.ClearTypeHint="Enabled">
+                  <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Grid>
             </Popup>
           </Grid>
           <ControlTemplate.Triggers>

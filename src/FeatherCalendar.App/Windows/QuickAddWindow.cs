@@ -137,12 +137,12 @@ internal sealed class QuickAddWindow : Window
         _targetsForTodo = !todo;   // FillTargets가 처음 한 번은 꼭 채우게
         FillTargets(todo);
 
-        Content = new Border
+        Content = U.Floating(new Border
         {
             Background = Theme.Brush(Theme.Surface), CornerRadius = new CornerRadius(24), Padding = new Thickness(20, 16, 20, 18),
-            Margin = new Thickness(18), Effect = Theme.Shadow(30, 6, 0.22), BorderBrush = Theme.Brush(Theme.LineStrong), BorderThickness = new Thickness(1),
+            Margin = new Thickness(18), BorderBrush = Theme.Brush(Theme.LineStrong), BorderThickness = new Thickness(1),
             Child = stack,
-        };
+        }, Theme.Shadow(30, 6, 0.22));
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _timer.Tick += (_, _) => { _timer.Stop(); UpdatePreview(); };
         _box.TextChanged += (_, _) =>

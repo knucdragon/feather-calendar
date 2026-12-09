@@ -308,6 +308,25 @@ internal static class U
         return cb;
     }
 
+    /// <summary>
+    /// 그림자가 있는 떠 있는 판 (빠른 입력·알림·팝오버·메모지).
+    /// 그림자 효과를 글자가 있는 판에 바로 걸면 윈도가 그 안의 글자를 회색조로만 그려 흐려지므로,
+    /// 그림자는 뒤쪽 빈 판에만 걸고 글자 판은 위에 겹친 뒤 ClearType를 다시 허용함
+    /// </summary>
+    public static Grid Floating(Border face, System.Windows.Media.Effects.Effect shadow)
+    {
+        var g = new Grid { Margin = face.Margin, HorizontalAlignment = face.HorizontalAlignment, VerticalAlignment = face.VerticalAlignment };
+        face.Margin = new Thickness(0);
+        var back = new Border
+        {
+            Background = face.Background ?? Brushes.White, CornerRadius = face.CornerRadius, Effect = shadow, IsHitTestVisible = false,
+        };
+        g.Children.Add(back);
+        g.Children.Add(face);
+        RenderOptions.SetClearTypeHint(face, ClearTypeHint.Enabled);
+        return g;
+    }
+
     /// <summary>OptCombo로 만든 고르기 칸의 항목을 새로 채움</summary>
     public static void FillOpts(ComboBox cb, IEnumerable<Opt> items, object? selected)
     {
@@ -378,6 +397,7 @@ internal static class U
                 CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 7, 14, 7), Cursor = Cursors.Hand,
                 Child = content, ToolTip = tip, Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),
             };
+            RenderOptions.SetClearTypeHint(content, ClearTypeHint.Enabled); // 고른 쪽 그림자 안 글자도 또렷하게
             pill.MouseLeftButtonUp += (_, e) => { e.Handled = true; Paint(idx); changed(idx); };
             pills.Add(pill);
             row.Children.Add(pill);
@@ -594,6 +614,9 @@ internal class FeatherWindow : Window
         dock.Children.Add(_footer);
         dock.Children.Add(_body);
         _root = new Border { Background = Theme.Brush(Theme.Back), Child = dock };
+        // 창 테두리 그림자(WindowChrome) 때문에 윈도가 창 전체를 '비칠 수 있는 바탕'으로 보고 글자를 회색조로만 그림
+        // → 바탕이 불투명하므로 ClearType를 다시 허용 (글자가 훨씬 또렷해짐)
+        RenderOptions.SetClearTypeHint(_root, ClearTypeHint.Enabled);
         Content = _root;
 
         PreviewKeyDown += (_, e) =>

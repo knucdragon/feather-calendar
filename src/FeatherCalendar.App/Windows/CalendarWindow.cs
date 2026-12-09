@@ -315,6 +315,9 @@ internal sealed class CalendarWindow : Window
             BorderBrush = _pal.Dark ? B(Colors.White, 0.07) : B(Colors.White, 0.9), BorderThickness = new Thickness(1),
             Child = child,
         };
+        // 종이가 완전히 불투명하면(진하기 100%) 바탕화면이 비치지 않으므로 ClearType로 또렷하게.
+        // 비치는 종이 위에서는 윈도가 ClearType를 쓸 수 없어 회색조로 그림
+        if (Op >= 0.999) RenderOptions.SetClearTypeHint(card, ClearTypeHint.Enabled);
         return Theme.SoftShadow(card, radius, _pal.Dark);
     }
 

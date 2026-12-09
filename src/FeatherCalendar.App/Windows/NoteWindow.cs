@@ -106,10 +106,10 @@ internal sealed class NoteWindow : Window
         _card = new Border
         {
             Background = Theme.Brush(Palette.NoteHex(note.Color)), CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(12, 4, 8, 10), Margin = new Thickness(8), Effect = Theme.Shadow(16, 3, 0.16), Child = layers,
+            Padding = new Thickness(12, 4, 8, 10), Margin = new Thickness(8), Child = layers,
             BorderBrush = Theme.Brush(Colors.Black, dark ? 0 : 0.05), BorderThickness = new Thickness(1),
         };
-        Content = _card;
+        Content = U.Floating(_card, Theme.Shadow(16, 3, 0.16));
 
         _editor.Box.GotKeyboardFocus += (_, _) => { toolbar.Visibility = Visibility.Visible; DesktopPinner.AllowFront(this, true); };
         _editor.Box.LostKeyboardFocus += (_, _) => toolbar.Visibility = toolbar.IsKeyboardFocusWithin ? Visibility.Visible : Visibility.Collapsed;
