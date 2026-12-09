@@ -37,7 +37,7 @@ jobs:
         run: |
           dotnet publish tools/FontTest/FontTest.csproj -c Release -o ft
           $out = "$PWD\fontout"
-          $p = Start-Process -FilePath ft\FontTest.exe -ArgumentList "`"$out`"" -PassThru
+          $p = Start-Process -FilePath ft\FontTest.exe -ArgumentList "/auto", "`"$out`"" -PassThru
           if (-not $p.WaitForExit(120000)) { $p.Kill() }
           Get-Content "$out\fonttest.log" -Encoding utf8 -ErrorAction SilentlyContinue
 

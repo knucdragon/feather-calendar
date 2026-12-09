@@ -28,14 +28,17 @@ public static class Program
     const string Line3 = "주간 업무 회의 · 구글 캘린더에 넣기";
 
     static string _out = "";
+    static bool _auto;
     static readonly StringBuilder Log = new();
 
     [STAThread]
     public static int Main(string[] args)
     {
-        _out = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "out");
+        _auto = args.Contains("/auto");
+        var dirArg = args.FirstOrDefault(a => !a.StartsWith('/'));
+        _out = dirArg ?? Path.Combine(AppContext.BaseDirectory, "비교 결과");
         Directory.CreateDirectory(_out);
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var app = new Application { ShutdownMode = _auto ? ShutdownMode.OnExplicitShutdown : ShutdownMode.OnLastWindowClose };
         app.Startup += (_, _) => Run();
         app.DispatcherUnhandledException += (_, e) => { Log.AppendLine("오류: " + e.Exception); Save(); e.Handled = true; app.Shutdown(1); };
         return app.Run();
@@ -78,11 +81,13 @@ public static class Program
     }
 
     /// <summary>깃털 창과 같은 모양 (WindowChrome + 유리 테두리 1px → 그림자·둥근 모서리)</summary>
+    static double _w = 980;
+
     static Window ChromeWindow(string title, UIElement content, bool clearTypeHint)
     {
         var w = new Window
         {
-            Title = title, Width = 980, SizeToContent = SizeToContent.Height, Background = new SolidColorBrush(Back),
+            Title = title, Width = _w, SizeToContent = SizeToContent.Height, Background = new SolidColorBrush(Back),
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 10, Top = 10, UseLayoutRounding = true, ShowActivated = true,
         };
         WindowChrome.SetWindowChrome(w, new WindowChrome
@@ -90,7 +95,14 @@ public static class Program
             CaptionHeight = 30, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1),
             CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
         });
-        var root = new Border { Background = new SolidColorBrush(Back), Child = new StackPanel { Children = { new TextBlock { Text = title, FontSize = 12, Margin = new Thickness(16, 8, 0, 4), FontFamily = new FontFamily("Malgun Gothic") }, content } } };
+        var close = new Button { Content = "닫기 ✕", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 6, 10, 0), HorizontalAlignment = HorizontalAlignment.Right, FontFamily = new FontFamily("Malgun Gothic") };
+        close.Click += (_, _) => w.Close();
+        WindowChrome.SetIsHitTestVisibleInChrome(close, true);
+        var head = new DockPanel();
+        DockPanel.SetDock(close, Dock.Right);
+        head.Children.Add(close);
+        head.Children.Add(new TextBlock { Text = title, FontSize = 12, Margin = new Thickness(16, 8, 0, 4), FontFamily = new FontFamily("Malgun Gothic") });
+        var root = new Border { Background = new SolidColorBrush(Back), Child = new StackPanel { Children = { head, content } } };
         if (clearTypeHint) RenderOptions.SetClearTypeHint(root, ClearTypeHint.Enabled);
         w.Content = root;
         return w;
@@ -101,7 +113,7 @@ public static class Program
     {
         var w = new Window
         {
-            Title = title, Width = 980, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, AllowsTransparency = true,
+            Title = title, Width = _w, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, AllowsTransparency = true,
             Background = Brushes.Transparent, WindowStartupLocation = WindowStartupLocation.Manual, Left = 10, Top = 10, UseLayoutRounding = true,
         };
         var v = Variants()[0];
@@ -128,6 +140,7 @@ public static class Program
             card = new Grid { Children = { shadow, face } };
         }
         w.Content = card;
+        w.MouseLeftButtonDown += (_, e) => { if (e.ClickCount == 2) w.Close(); else w.DragMove(); };
         return w;
     }
 
@@ -139,13 +152,56 @@ public static class Program
         Log.AppendLine($"맑은 고딕 설치: {Fonts.SystemFontFamilies.Any(f => f.Source.Contains("Malgun", StringComparison.OrdinalIgnoreCase))}");
         Log.AppendLine($"화면 배율: {VisualTreeHelper.GetDpi(new Border()).PixelsPerDip}");
 
-        Jobs.Enqueue(("A-now.png", () => ChromeWindow("A. 지금 깃털 창 (WindowChrome 유리 테두리 · ClearTypeHint 없음)", Sample(Variants()[0]), false)));
-        var all = new StackPanel();
-        foreach (var v in Variants()) all.Children.Add(Sample(v));
-        Jobs.Enqueue(("B-cleartype.png", () => ChromeWindow("B. 같은 창 + ClearTypeHint (글꼴·방식별)", all, true)));
-        Jobs.Enqueue(("C-layered-now.png", () => LayeredWindow("C. 지금 빠른 입력·알림 창 (투명 창 + 그림자 효과)", false)));
-        Jobs.Enqueue(("D-layered-fixed.png", () => LayeredWindow("D. 그림자를 뒤판으로 + ClearTypeHint", true)));
-        Next();
+        var wa = SystemParameters.WorkArea;
+        if (!_auto) _w = Math.Min(860, Math.Floor((wa.Width - 60) / 2));
+        Window A() => ChromeWindow("A. 지금 깃털 창 그대로 (ClearType 꺼짐)", Sample(Variants()[0]), false);
+        Window B()
+        {
+            var all = new StackPanel();
+            foreach (var v in Variants()) all.Children.Add(Sample(v));
+            all.Children.Add(new TextBlock
+            {
+                Text = "가장 또렷하고 읽기 편한 번호를 알려 주세요. 다 보셨으면 창을 닫으면 됩니다.", FontFamily = new FontFamily("Malgun Gothic"),
+                FontSize = 12, Margin = new Thickness(16, 4, 16, 12), Foreground = new SolidColorBrush(Colors.IndianRed),
+            });
+            return ChromeWindow("B. ClearType 다시 켠 창 — 글꼴·그리기 방식 7가지", all, true);
+        }
+        Window C() => LayeredWindow("C. 지금 빠른 입력·알림 창 그대로 (ClearType 꺼짐)", false);
+        Window D() => LayeredWindow("D. 빠른 입력·알림 창 고친 것 (그림자를 뒤판으로 + ClearType)", true);
+        if (_auto)
+        {
+            Jobs.Enqueue(("A-now.png", A));
+            Jobs.Enqueue(("B-cleartype.png", B));
+            Jobs.Enqueue(("C-layered-now.png", C));
+            Jobs.Enqueue(("D-layered-fixed.png", D));
+            Next();
+            return;
+        }
+        // 화면에 나란히 띄워 두고(B는 왼쪽, A·C·D는 오른쪽 위에서부터) 1.5초 뒤 한 장씩 찍어 둠
+        var b = B(); b.Left = wa.Left + 20; b.Top = wa.Top + 20;
+        var a = A(); a.Left = wa.Left + 40 + _w; a.Top = wa.Top + 20;
+        var c = C(); c.Left = a.Left - 18; 
+        var d = D(); d.Left = a.Left - 18;
+        var shown = new List<(string, Window)> { ("B-cleartype.png", b), ("A-now.png", a), ("C-layered-now.png", c), ("D-layered-fixed.png", d) };
+        b.Show(); a.Show();
+        a.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            c.Top = a.Top + a.ActualHeight + 4; c.Show();
+            c.Dispatcher.BeginInvoke(new Action(() => { d.Top = c.Top + c.ActualHeight - 10; d.Show(); }), DispatcherPriority.Loaded);
+        }), DispatcherPriority.Loaded);
+        b.Activate();
+        var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            foreach (var (file, win) in shown)
+            {
+                try { Capture(win, Path.Combine(_out, file)); Log.AppendLine("찍음: " + file); }
+                catch (Exception ex) { Log.AppendLine($"찍기 실패 {file}: {ex.Message}"); }
+            }
+            Save();
+        };
+        t.Start();
     }
 
     static void Next()
