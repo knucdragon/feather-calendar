@@ -77,7 +77,14 @@ public sealed class GoogleEventDraft
         if (includeRecurrence)
         {
             var rule = GoogleRrule.From(Recurrence, DateOnly.FromDateTime(Start), AllDay);
-            o["recurrence"] = rule == null ? new JsonArray() : new JsonArray(rule);
+            var lines = new JsonArray();
+            if (rule != null)
+            {
+                lines.Add(rule);
+                // 반복에서 뺀 날 (깃털에만 있던 반복 일정을 구글로 옮길 때 빠진 날이 되살아나지 않게)
+                if (GoogleRrule.ExDate(Recurrence, Start, AllDay) is string ex) lines.Add(ex);
+            }
+            o["recurrence"] = lines;
         }
         o["reminders"] = Reminders == null
             ? new JsonObject { ["useDefault"] = true }
@@ -105,11 +112,43 @@ public sealed class GoogleEventDraft
 }
 
 /// <summary>깃털 반복 규칙 → 구글 RRULE (음력 반복은 구글이 지원하지 않음)</summary>
+/// <summary>알림 시각을 구글 방식으로</summary>
+public static class GoogleReminders
+{
+    /// <summary>
+    /// 깃털 일정의 알림 → 구글 알림 (몇 분 전).
+    /// 종일 일정: 깃털은 '며칠 전 오전 9시', 구글은 '그날 0시 기준 몇 분 전' → 하루 전 오전 9시 = 900분 전.
+    /// 그날 오전 9시(0일 전)는 구글로 나타낼 수 없어 그날 0시(0분 전)로 둠. 구글은 알림을 5개까지만 받음
+    /// </summary>
+    public static List<int> FromLocal(IEnumerable<int>? minutes, bool allDay)
+    {
+        var list = new List<int>();
+        foreach (var m in minutes ?? Enumerable.Empty<int>())
+        {
+            if (m < 0) continue;
+            int g = allDay ? (m / 1440 == 0 ? 0 : m / 1440 * 1440 - 540) : m;
+            g = Math.Clamp(g, 0, 40320); // 구글은 4주 전까지
+            if (!list.Contains(g)) list.Add(g);
+        }
+        return list.OrderBy(x => x).Take(5).ToList();
+    }
+}
+
 public static class GoogleRrule
 {
     private static readonly string[] Dow = { "SU", "MO", "TU", "WE", "TH", "FR", "SA" };
 
     public static bool Supported(Recurrence? r) => r == null || r.Kind != RepeatKind.LunarYearly;
+
+    /// <summary>반복에서 뺀 날들 → EXDATE 줄 (없으면 null). 시간 일정은 이 PC 시간대 이름(TZID)과 시작 시각으로 적음</summary>
+    public static string? ExDate(Recurrence? r, DateTime start, bool allDay)
+    {
+        if (r?.Exceptions is not { Count: > 0 } ex) return null;
+        var days = ex.Distinct().OrderBy(d => d).ToList();
+        if (allDay) return "EXDATE;VALUE=DATE:" + string.Join(",", days.Select(d => d.ToString("yyyyMMdd", CultureInfo.InvariantCulture)));
+        var t = TimeOnly.FromDateTime(start);
+        return $"EXDATE;TZID={GoogleEventDraft.IanaZone()}:" + string.Join(",", days.Select(d => d.ToDateTime(t).ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)));
+    }
 
     /// <param name="allDay">종일 일정이면 끝나는 날을 날짜로, 시간 일정이면 그날 밤 23:59:59(이 PC 시간)를 UTC로 바꿔 적음</param>
     public static string? From(Recurrence? r, DateOnly start, bool allDay = false)
@@ -242,6 +281,36 @@ public sealed class GoogleCalendarApi
             {
                 var ev = Parse(it, account, cal, colors);
                 if (ev != null) list.Add(ev);
+            }
+            page = (string?)j?["nextPageToken"];
+        } while (page != null);
+        return list;
+    }
+
+    /// <summary>
+    /// 그 뒤로 바뀐 일정만 (구글 쪽에서 새로 넣고·고치고·지운 것). 지운 것은 Event가 null.
+    /// 몇십 초마다 불러 구글 캘린더와 거의 실시간으로 맞춤 — 바뀐 게 없으면 빈 목록이라 가벼움
+    /// </summary>
+    public async Task<List<(string EventId, GoogleEvent? Event)>> ListChangesAsync(string token, string account, GoogleCalendarInfo cal,
+        IReadOnlyDictionary<string, string> colors, DateTime fromLocal, DateTime toLocal, DateTime updatedSinceUtc, CancellationToken ct)
+    {
+        var list = new List<(string, GoogleEvent?)>();
+        string? page = null;
+        fromLocal = DateTime.SpecifyKind(fromLocal, DateTimeKind.Unspecified);
+        toLocal = DateTime.SpecifyKind(toLocal, DateTimeKind.Unspecified);
+        var tmin = Uri.EscapeDataString(new DateTimeOffset(fromLocal, TimeZoneInfo.Local.GetUtcOffset(fromLocal)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture));
+        var tmax = Uri.EscapeDataString(new DateTimeOffset(toLocal, TimeZoneInfo.Local.GetUtcOffset(toLocal)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture));
+        var since = Uri.EscapeDataString(DateTime.SpecifyKind(updatedSinceUtc, DateTimeKind.Utc).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+        do
+        {
+            var url = $"{Base}/calendars/{Uri.EscapeDataString(cal.Id)}/events?singleEvents=true&showDeleted=true&maxResults=2500"
+                      + $"&timeMin={tmin}&timeMax={tmax}&updatedMin={since}" + (page != null ? "&pageToken=" + Uri.EscapeDataString(page) : "");
+            var j = await Send(HttpMethod.Get, url, token, null, ct);
+            foreach (var it in j?["items"] as JsonArray ?? new JsonArray())
+            {
+                var id = (string?)it?["id"];
+                if (string.IsNullOrEmpty(id)) continue;
+                list.Add((id, Parse(it, account, cal, colors))); // 지운 일정(cancelled)은 Parse가 null
             }
             page = (string?)j?["nextPageToken"];
         } while (page != null);

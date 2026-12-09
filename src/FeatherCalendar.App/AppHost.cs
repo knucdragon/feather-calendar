@@ -69,6 +69,19 @@ internal sealed class AppHost
             Toast("구글에 올리지 못한 일정을 '내 일정'에 보관했어요", $"{draft.Summary} — {msg}", () => OpenRef(ev.Id, DateOnly.FromDateTime(draft.Start), false));
         }));
 
+        // 인터넷이 없을 때 넣은 구글 일정이 올라가면, 달아 둔 형광펜·메모·마감을 새 키로 옮김
+        Google.KeyReplaced += (oldKey, newKey) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (Store.Get<AnnotationItem>(AnnotationItem.IdFor(oldKey)) is not AnnotationItem a) return;
+            var moved = new AnnotationItem
+            {
+                Id = AnnotationItem.IdFor(newKey), GoogleKey = newKey, Highlight = a.Highlight, Note = a.Note,
+                IsDeadline = a.IsDeadline, CachedTitle = a.CachedTitle, CachedDate = a.CachedDate,
+            };
+            Store.Save(moved);
+            Store.Delete(a.Id);
+        }));
+
         // 1분마다: 날짜가 바뀌었는지, 발표 중인지, 구글 일정 새로 고침(5분)
         _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         int ticks = 0;
@@ -86,6 +99,8 @@ internal sealed class AppHost
                     Calendar?.GoToday();
                 }
             }
+            // 구글 캘린더: 30초마다 바뀐 것만 받아 거의 실시간으로 맞추고, 5분마다 보이는 기간 전체를 한 번 더 확인
+            if (ticks % 6 == 3) PollGoogle();
             if (ticks % 60 == 0) EnsureGoogleRange(null, TimeSpan.FromMinutes(4));
             if (ticks % 720 == 0) Calendar?.Place(true); // 1시간마다 바탕화면 그림·아이콘 다시 확인 (인사말도 바뀜)
         };
@@ -98,6 +113,21 @@ internal sealed class AppHost
     }
 
     public Dispatcher Dispatcher { get; }
+
+    /// <summary>구글에서 바뀐 일정만 받아 옴 (가벼움 — 바뀐 게 없으면 달력별 요청 한 번)</summary>
+    private DateTime _lastPollUtc;
+
+    public void PollGoogle()
+    {
+        // 달력을 누를 때도 부르므로, 10초 안에 또 부르면 건너뜀 (가볍게)
+        if (!Google.HasAccounts || DateTime.UtcNow - _lastPollUtc < TimeSpan.FromSeconds(10)) return;
+        _lastPollUtc = DateTime.UtcNow;
+        _ = Task.Run(async () =>
+        {
+            try { await Google.PollChangesAsync(CancellationToken.None); }
+            catch (Exception ex) { Diagnostics.Log("google poll: " + ex.Message); }
+        });
+    }
     public string DataDir { get; }
     public DeviceSettings Settings { get; }
     public DpapiProtector Protector { get; }
@@ -426,6 +456,96 @@ internal sealed class AppHost
     }
 
     // ───────────────────────── 자료 바꾸기 ─────────────────────────
+
+    /// <summary>
+    /// 새 일정을 넣을 기본 자리 — 구글이 연결돼 있으면 구글 캘린더(지난번에 고른 구글 달력, 없으면 기본 달력)가 먼저,
+    /// 연결이 없으면 지난번 분류
+    /// </summary>
+    public string DefaultEventTarget()
+    {
+        var cals = Google.WritableCalendars().Where(x => !x.Account.NeedsReconnect && !x.Calendar.IsHolidayCalendar).ToList();
+        if (cals.Count > 0)
+        {
+            var last = Settings.LastEventTarget;
+            if (last != null && last.StartsWith("g:") && cals.Any(x => last == $"g:{x.Account.Email}|{x.Calendar.Id}")) return last;
+            var pick = cals.FirstOrDefault(x => x.Calendar.Primary);
+            if (pick.Calendar == null) pick = cals[0];
+            return $"g:{pick.Account.Email}|{pick.Calendar.Id}";
+        }
+        var local = Settings.LastEventTarget;
+        return local != null && local.StartsWith("cat:") ? local : "cat:" + Settings.DefaultCategoryId;
+    }
+
+    /// <summary>넣을 곳 목록: 구글 달력 먼저, 그 뒤에 '깃털에만'(구글에 안 올리는 내 분류)</summary>
+    public List<Ui.Opt> EventTargets(bool includeGoogle = true, string googleSuffix = "구글 캘린더")
+    {
+        var list = new List<Ui.Opt>();
+        if (includeGoogle)
+            foreach (var (acc, cal) in Google.WritableCalendars().Where(x => !x.Calendar.IsHolidayCalendar))
+                list.Add(new Ui.Opt
+                {
+                    Label = Google.Accounts.Count > 1 ? $"{cal.Name} · {googleSuffix} ({acc.Email})" : $"{cal.Name} · {googleSuffix}",
+                    Value = $"g:{acc.Email}|{cal.Id}", Dot = Theme.Brush(cal.Color),
+                });
+        foreach (var c in Store.Live<CategoryItem>().OrderBy(c => c.Order))
+            list.Add(new Ui.Opt { Label = $"{c.Name} · 깃털에만", Value = "cat:" + c.Id, Dot = Theme.Brush(c.Color) });
+        if (list.Count == 0) list.Add(new Ui.Opt { Label = "개인 · 깃털에만", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
+        return list;
+    }
+
+    /// <summary>일정이 어디 것인지 (구글 캘린더 · 달력 이름 / 분류 · 깃털에만)</summary>
+    public string SourceLabel(EventEntry e) =>
+        e.Source == EntrySource.Google ? $"구글 캘린더 · {e.CalendarName}{(e.Pending ? " (올리는 중)" : "")}"
+        : Google.HasAccounts ? $"{e.CalendarName} · 깃털에만" : e.CalendarName ?? "내 일정";
+
+    /// <summary>깃털에만 있는(구글에 없는) 일정 — 음력 반복은 구글에 넣을 수 없어 뺌</summary>
+    public List<EventItem> LocalOnlyEvents() =>
+        Store.Live<EventItem>().Where(e => GoogleRrule.Supported(e.Recurrence)).OrderBy(e => e.Start).ToList();
+
+    /// <summary>
+    /// 깃털에만 있던 일정을 모두 구글 캘린더로 옮김 — 구글에 새로 넣고(형광펜·메모·마감은 깃털 쪽 덧붙임으로) 깃털 쪽 것은 휴지통으로.
+    /// 인터넷이 없으면 올리기 대기열에 들어갔다가 연결되면 올라감
+    /// </summary>
+    public async Task<(int Moved, int Failed)> MoveLocalEventsToGoogleAsync(string target, Action<int, int>? progress = null)
+    {
+        if (!target.StartsWith("g:")) return (0, 0);
+        var t = target[2..];
+        int bar = t.IndexOf('|');
+        if (bar < 0) return (0, 0);
+        var list = LocalOnlyEvents();
+        int moved = 0, failed = 0;
+        foreach (var e in list)
+        {
+            try
+            {
+                var draft = new GoogleEventDraft
+                {
+                    Summary = e.Title, Start = e.Start, End = e.End > e.Start ? e.End : e.AllDay ? e.Start.AddDays(1) : e.Start.AddHours(1),
+                    AllDay = e.AllDay, Location = e.Location, Recurrence = e.Recurrence,
+                    Reminders = GoogleReminders.FromLocal(e.Reminders, e.AllDay),
+                };
+                var created = await Google.CreateAsync(t[..bar], t[(bar + 1)..], draft, CancellationToken.None);
+                if (created == null) { failed++; continue; }
+                if (e.Highlight != null || !string.IsNullOrWhiteSpace(e.Note) || e.IsDeadline)
+                    Store.Save(new AnnotationItem
+                    {
+                        Id = AnnotationItem.IdFor(created.Key), GoogleKey = created.Key, Highlight = e.Highlight, Note = e.Note,
+                        IsDeadline = e.IsDeadline, CachedTitle = e.Title, CachedDate = DateOnly.FromDateTime(e.Start),
+                    });
+                Store.Delete(e.Id);
+                moved++;
+            }
+            catch (Exception ex)
+            {
+                Diagnostics.Log("move to google: " + ex.Message);
+                failed++;
+            }
+            progress?.Invoke(moved + failed, list.Count);
+        }
+        Settings.LastEventTarget = target;
+        SaveSettings();
+        return (moved, failed);
+    }
 
     public string? CategoryIdByName(string? name)
     {

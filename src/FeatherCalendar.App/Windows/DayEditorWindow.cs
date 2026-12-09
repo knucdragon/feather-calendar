@@ -200,7 +200,7 @@ internal sealed class DayEditorWindow : FeatherWindow
                 if (e.Highlight != null) tr.Background = Theme.Brush(Palette.HighlighterHex(e.Highlight));
                 t.Inlines.Add(tr);
                 t.Inlines.Add(new LineBreak());
-                t.Inlines.Add(new Run($"{e.CalendarName}{(e.Location != null ? " · " + e.Location : "")}{(e.Recurring ? " · 반복" : "")}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
+                t.Inlines.Add(new Run($"{_host.SourceLabel(e)}{(e.Location != null ? " · " + e.Location : "")}{(e.Recurring ? " · 반복" : "")}") { Foreground = Theme.Brush(Theme.Sub), FontSize = 12 });
                 dock.Children.Add(t);
                 row.Child = dock;
                 row.MouseEnter += (_, _) => row.Background = Theme.Brush(Theme.Hover);

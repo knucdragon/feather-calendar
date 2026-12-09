@@ -308,6 +308,21 @@ internal static class U
         return cb;
     }
 
+    /// <summary>OptCombo로 만든 고르기 칸의 항목을 새로 채움</summary>
+    public static void FillOpts(ComboBox cb, IEnumerable<Opt> items, object? selected)
+    {
+        cb.ItemTemplate ??= _optTemplate ??= BuildOptTemplate();
+        cb.Items.Clear();
+        int i = 0, sel = 0;
+        foreach (var o in items)
+        {
+            cb.Items.Add(o);
+            if (Equals(o.Value, selected)) sel = i;
+            i++;
+        }
+        cb.SelectedIndex = cb.Items.Count > 0 ? sel : -1;
+    }
+
     public static T? Val<T>(ComboBox cb) => cb.SelectedItem is Opt o && o.Value is T v ? v : default;
 
     /// <summary>값(글자로 비교)이 같은 항목을 고름 — Opt·ComboBoxItem 둘 다. 없으면 그대로 둠</summary>
@@ -319,6 +334,57 @@ internal static class U
             if (v?.ToString() == value) { cb.SelectedIndex = i; return true; }
         }
         return false;
+    }
+
+    /// <summary>
+    /// 둘 중 하나 고르기 (알약 두세 개가 붙은 모양). 고른 쪽은 흰 바탕에 파란 글씨.
+    /// 돌려준 Border의 Tag에 고르기 함수(Action&lt;int&gt;)를 넣어 둠 — 밖에서 바꿀 때 씀
+    /// </summary>
+    public static Border Segmented(IReadOnlyList<(string Emoji, string Label, string? Tip)> items, int selected, Action<int> changed, double fontSize = 13.5)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var box = new Border
+        {
+            Background = Theme.Brush(Theme.Hover), CornerRadius = new CornerRadius(14), Padding = new Thickness(4),
+            HorizontalAlignment = HorizontalAlignment.Left, Child = row,
+        };
+        var pills = new List<Border>();
+        void Paint(int sel)
+        {
+            for (int i = 0; i < pills.Count; i++)
+            {
+                bool on = i == sel;
+                pills[i].Background = on ? Theme.Brush(Theme.Surface) : Brushes.Transparent;
+                pills[i].Effect = on ? Theme.Shadow(6, 1, 0.10) : null;
+                if (pills[i].Child is StackPanel sp && sp.Children.Count > 1 && sp.Children[1] is TextBlock tb)
+                {
+                    tb.Foreground = Theme.Brush(on ? Theme.AccentDeep : Theme.Sub);
+                    tb.FontWeight = on ? FontWeights.SemiBold : FontWeights.Medium;
+                }
+            }
+        }
+        for (int i = 0; i < items.Count; i++)
+        {
+            var (emoji, label, tip) = items[i];
+            int idx = i;
+            var img = Emo.Img(emoji, fontSize + 4);
+            img.Margin = new Thickness(0, 0, 6, 0);
+            img.VerticalAlignment = VerticalAlignment.Center;
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(img);
+            content.Children.Add(new TextBlock { Text = label, FontSize = fontSize, VerticalAlignment = VerticalAlignment.Center });
+            var pill = new Border
+            {
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 7, 14, 7), Cursor = Cursors.Hand,
+                Child = content, ToolTip = tip, Margin = new Thickness(i == 0 ? 0 : 2, 0, 0, 0),
+            };
+            pill.MouseLeftButtonUp += (_, e) => { e.Handled = true; Paint(idx); changed(idx); };
+            pills.Add(pill);
+            row.Children.Add(pill);
+        }
+        Paint(selected);
+        box.Tag = new Action<int>(Paint);
+        return box;
     }
 
     /// <summary>위쪽 안내 띠 (그림 + 글 + 오른쪽 단추)</summary>

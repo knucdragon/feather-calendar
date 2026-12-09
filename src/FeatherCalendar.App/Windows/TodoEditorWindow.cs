@@ -48,7 +48,43 @@ internal sealed class TodoEditorWindow : FeatherWindow
         new TodoEditorWindow(host, null, null, null, false, copy).ShowAndFocus();
     }
 
-    private TodoEditorWindow(AppHost host, TodoItem? item, DateOnly? date, string? title, bool deadline, Draft? draft = null)
+    /// <summary>일정 창에서 '내 할 일로 넣기'로 바꿨을 때 — 쓰던 내용을 그대로 들고 같은 자리에 엶</summary>
+    public static void ShowHandoff(AppHost host, Draft d, Window? from)
+    {
+        var w = new TodoEditorWindow(host, null, null, null, d["deadline"] == "1", d, handoff: true);
+        if (from != null)
+        {
+            w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Left = from.Left;
+            w.Top = from.Top;
+        }
+        w.ShowAndFocus();
+    }
+
+    /// <summary>다른 창(일정 창·빠른 입력)에서 쓰던 내용을 할 일 창으로 넘길 때 쓰는 내용</summary>
+    internal static Draft HandoffDraft(AppHost host, string title, DateOnly? date, TimeOnly? time, string? repeat, bool deadline, string? note, string? catId)
+    {
+        return new Draft
+        {
+            Key = "todo:new:" + Ids.New(), Kind = "todo", Title = title.Trim(),
+            Fields = new Dictionary<string, string?>
+            {
+                ["title"] = title,
+                ["cat"] = catId ?? host.Settings.DefaultCategoryId,
+                ["hasDate"] = date != null ? "1" : "0",
+                ["date"] = (date ?? DateOnly.FromDateTime(DateTime.Today)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                ["hasTime"] = time != null ? "1" : "0",
+                ["time"] = (time ?? new TimeOnly(9, 0)).ToString("HH:mm"),
+                ["repeat"] = repeat ?? "none",
+                ["carry"] = "1",
+                ["deadline"] = deadline ? "1" : "0",
+                ["file"] = "",
+                ["note"] = note ?? "",
+            },
+        };
+    }
+
+    private TodoEditorWindow(AppHost host, TodoItem? item, DateOnly? date, string? title, bool deadline, Draft? draft = null, bool handoff = false)
         : base(item == null ? (deadline ? "새 마감" : "새 할 일") : "할 일 고치기", 520, 680, deadline && item == null ? Emo.Alarm : Emo.Check)
     {
         _host = host;
@@ -56,6 +92,19 @@ internal sealed class TodoEditorWindow : FeatherWindow
         var root = new StackPanel();
         (var th, _title) = U.Input(item?.Title ?? title ?? "", deadline ? "무엇이 마감인가요?" : "무엇을 할까요?", "TitleBox");
         root.Children.Add(th);
+
+        // ── 어디에 넣을까요: 구글 캘린더(일정) / 내 할 일
+        if (item == null)
+        {
+            bool googleOn = host.Google.WritableCalendars().Any();
+            var dest = U.Segmented(new (string, string, string?)[]
+            {
+                (Emo.Calendar, googleOn ? "구글 캘린더에 넣기" : "일정으로 넣기", googleOn ? "일정으로 바꿔 구글 캘린더에 넣어요 (휴대폰 등 다른 곳의 구글 캘린더와 함께 맞춰져요)" : "할 일 대신 일정으로 넣어요"),
+                (Emo.Check, "내 할 일로 넣기", "구글에는 올리지 않고 깃털의 할 일로 넣어요 (체크해서 끝내는 할 일)"),
+            }, 1, i => { if (i == 0) SwitchToEvent(); });
+            dest.Margin = new Thickness(0, 14, 0, 0);
+            root.Children.Add(dest);
+        }
 
         // 분류
         var cats = host.Store.Live<CategoryItem>().OrderBy(c => c.Order)
@@ -159,7 +208,8 @@ internal sealed class TodoEditorWindow : FeatherWindow
         _keeper = new DraftKeeper(host, this, key, "todo", Capture, () => _title.Text.Trim(), Save);
         draft ??= item != null ? host.Drafts.Get(key) : null;
         _keeper.Start(recaptureOnLoad: draft == null);
-        if (draft != null)
+        if (draft != null && handoff) Apply(draft);
+        else if (draft != null)
         {
             Apply(draft);
             Button? undo = null;
@@ -171,6 +221,17 @@ internal sealed class TodoEditorWindow : FeatherWindow
     }
 
     private void UpdateTimeLook() => _time.Opacity = _hasTime.IsChecked == true ? 1 : 0.55;
+
+    /// <summary>'구글 캘린더에 넣기' — 쓰던 제목·날짜·시각·반복·마감·메모를 들고 일정 창으로 바꿈</summary>
+    private void SwitchToEvent()
+    {
+        var date = _hasDate.IsChecked == true ? _date.Value : DateOnly.FromDateTime(DateTime.Today);
+        TimeOnly? time = _hasTime.IsChecked == true ? EventEditorWindow.ParseTime(_time.Text) : null;
+        var d = EventEditorWindow.HandoffDraft(_host, _title.Text, date, time, U.Selected<string>(_repeat), _deadline, _note.GetMarkup());
+        _keeper.Finish();
+        EventEditorWindow.ShowHandoff(_host, d, this);
+        Close();
+    }
 
     // ───────────── 작성 중 자동 저장 ─────────────
 

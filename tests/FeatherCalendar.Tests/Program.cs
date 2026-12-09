@@ -107,6 +107,27 @@ Eq("RRULE:FREQ=DAILY;UNTIL=20270131", FeatherCalendar.Core.Google.GoogleRrule.Fr
 var untilUtc = TimeZoneInfo.ConvertTimeToUtc(new DateTime(2027, 1, 31, 23, 59, 59, DateTimeKind.Unspecified), TimeZoneInfo.Local).ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
 Eq("RRULE:FREQ=DAILY;UNTIL=" + untilUtc, FeatherCalendar.Core.Google.GoogleRrule.From(new Recurrence { Kind = RepeatKind.Daily, Until = D(2027, 1, 31) }, D(2027, 1, 1)), "구글 반복: 시간 일정 끝나는 날은 그날 밤 끝(UTC)");
 
+// 깃털에만 있던 반복 일정을 구글로 옮길 때: 빠진 날 · 알림
+{
+    var exRec = new Recurrence { Kind = RepeatKind.Weekly, Exceptions = new() { D(2026, 12, 22), D(2026, 12, 15), D(2026, 12, 15) } };
+    Eq("EXDATE;VALUE=DATE:20261215,20261222", FeatherCalendar.Core.Google.GoogleRrule.ExDate(exRec, new DateTime(2026, 12, 8), true), "구글 반복: 종일 일정 빠진 날 (겹친 날은 한 번)");
+    var tz = FeatherCalendar.Core.Google.GoogleEventDraft.IanaZone();
+    Eq($"EXDATE;TZID={tz}:20261215T093000,20261222T093000", FeatherCalendar.Core.Google.GoogleRrule.ExDate(exRec, new DateTime(2026, 12, 8, 9, 30, 0), false), "구글 반복: 시간 일정 빠진 날은 시작 시각과 시간대로");
+    Check(FeatherCalendar.Core.Google.GoogleRrule.ExDate(new Recurrence { Kind = RepeatKind.Weekly }, new DateTime(2026, 12, 8), false) == null, "구글 반복: 빠진 날 없으면 EXDATE 없음");
+    var draftJson = new FeatherCalendar.Core.Google.GoogleEventDraft { Summary = "주간회의", Start = new DateTime(2026, 12, 8, 9, 30, 0), End = new DateTime(2026, 12, 8, 10, 30, 0), Recurrence = exRec }.ToJson(true);
+    var recArr = draftJson["recurrence"]!.AsArray();
+    Check(recArr.Count == 2 && ((string?)recArr[0])!.StartsWith("RRULE:FREQ=WEEKLY") && ((string?)recArr[1])!.StartsWith("EXDATE;TZID="), "구글로 보낼 반복: RRULE + EXDATE");
+    var lunarJson = new FeatherCalendar.Core.Google.GoogleEventDraft { Summary = "생신", Start = new DateTime(2026, 12, 8), End = new DateTime(2026, 12, 9), AllDay = true, Recurrence = new Recurrence { Kind = RepeatKind.LunarYearly, Exceptions = new() { D(2027, 1, 1) } } }.ToJson(true);
+    Eq(0, lunarJson["recurrence"]!.AsArray().Count, "음력 반복은 구글 반복 줄을 만들지 않음 (빠진 날도 안 붙음)");
+    Check(!FeatherCalendar.Core.Google.GoogleRrule.Supported(new Recurrence { Kind = RepeatKind.LunarYearly }), "음력 반복은 구글에 못 넣음");
+
+    Eq("10,30", string.Join(",", FeatherCalendar.Core.Google.GoogleReminders.FromLocal(new[] { 30, 10, -1, 10 }, false)), "알림 옮기기: 시간 일정은 그대로 (없음·겹침 뺌, 작은 것부터)");
+    Eq("0,900,9540", string.Join(",", FeatherCalendar.Core.Google.GoogleReminders.FromLocal(new[] { 1440, 0, 10080 }, true)), "알림 옮기기: 종일 일정 '며칠 전 오전 9시' → 구글 '0시 기준 몇 분 전'");
+    Eq(40320, FeatherCalendar.Core.Google.GoogleReminders.FromLocal(new[] { 99999 }, false).Single(), "알림 옮기기: 구글은 4주 전까지");
+    Eq(5, FeatherCalendar.Core.Google.GoogleReminders.FromLocal(new[] { 1, 2, 3, 4, 5, 6, 7 }, false).Count, "알림 옮기기: 구글은 5개까지");
+    Eq(0, FeatherCalendar.Core.Google.GoogleReminders.FromLocal(null, true).Count, "알림 옮기기: 알림 없음");
+}
+
 // ───────────── 기기 설정 저장 ─────────────
 Section("기기 설정 저장");
 {
@@ -324,6 +345,84 @@ Check(SearchEngine.Search("특허", vs, null, settings).Any(h => h.IsNote), "메
 Check(SearchEngine.Search("회의", vs, null, settings).Count >= 2, "일정 검색");
 Check(Hangul.Matches("투자 심의 위원회", "투자심의"), "띄어쓰기 무시");
 
+// ───────────── 구글 캘린더 양쪽 맞추기 (가짜 구글 서버) ─────────────
+Section("구글 캘린더 양쪽 맞추기(가짜 구글)");
+{
+    var gdir = Path.Combine(Path.GetTempPath(), "fc-gtest-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(gdir);
+    var fg = new FakeGoogle();
+    var gset = new DeviceSettings();
+    gset.GoogleAccounts.Add(new GoogleAccountInfo
+    {
+        Email = "me@x.kr", RefreshTokenProtected = "refresh",
+        Calendars = { new GoogleCalendarInfo { Id = "me@x.kr", Name = "내 캘린더", Primary = true, AccessRole = "owner" } },
+    });
+    var gs = new FeatherCalendar.Core.Google.GoogleService(new HttpClient(fg), gset, () => { }, new PlainProtector(), gdir,
+        new FeatherCalendar.Core.Google.GoogleClientConfig("test.apps.googleusercontent.com", "test-secret-0123456789"));
+    var g0 = DateOnly.FromDateTime(DateTime.Today);
+    var gct = CancellationToken.None;
+    fg.Put("a1", "주간회의", g0.ToDateTime(new TimeOnly(9, 0)), g0.ToDateTime(new TimeOnly(10, 0)));
+    await gs.RefreshRangeAsync(g0, g0.AddDays(30), TimeSpan.Zero, gct);
+    List<string> Titles() => gs.EventsBetween(g0.AddDays(-1), g0.AddDays(40)).Select(e => e.Summary).OrderBy(x => x).ToList();
+    Eq("주간회의", string.Join(",", Titles()), "구글: 처음 받기");
+
+    // 구글(휴대폰·웹)에서 고치고·넣고 → 바뀐 것만 받기
+    int listsBefore = fg.ListCalls;
+    fg.Put("a1", "주간회의 (장소 변경)", g0.ToDateTime(new TimeOnly(9, 0)), g0.ToDateTime(new TimeOnly(10, 0)));
+    fg.Put("b2", "투자심의", g0.AddDays(2).ToDateTime(new TimeOnly(15, 0)), g0.AddDays(2).ToDateTime(new TimeOnly(17, 0)));
+    int changedEvents = 0;
+    gs.Changed += () => changedEvents++;
+    await gs.PollChangesAsync(gct);
+    Eq("주간회의 (장소 변경),투자심의", string.Join(",", Titles()), "구글: 저쪽에서 고치고 넣은 일정이 바로 들어옴");
+    Check(fg.LastQuery.Contains("updatedMin=") && fg.LastQuery.Contains("showDeleted=true"), "구글: 바뀐 것만 묻기 (updatedMin·지운 것 포함)");
+    Eq(1, fg.ListCalls - listsBefore, "구글: 달력 하나에 요청 한 번");
+    Check(changedEvents >= 1, "구글: 바뀌면 달력 다시 그리기 알림");
+
+    // 바뀐 게 없으면 다시 그리지 않음 (가볍게)
+    changedEvents = 0;
+    await gs.PollChangesAsync(gct);
+    Eq(0, changedEvents, "구글: 바뀐 게 없으면 다시 그리지 않음");
+
+    // 구글에서 지움 → 여기서도 사라짐
+    fg.Cancel("b2");
+    await gs.PollChangesAsync(gct);
+    Eq("주간회의 (장소 변경)", string.Join(",", Titles()), "구글: 저쪽에서 지운 일정이 여기서도 사라짐");
+
+    // 여기서 넣음 → 구글에 들어감
+    var made = await gs.CreateAsync("me@x.kr", "me@x.kr", new FeatherCalendar.Core.Google.GoogleEventDraft
+    {
+        Summary = "팀 점심", Start = g0.AddDays(1).ToDateTime(new TimeOnly(12, 0)), End = g0.AddDays(1).ToDateTime(new TimeOnly(13, 0)),
+    }, gct);
+    Check(made is { Pending: false } && fg.Has(made.EventId, "팀 점심"), "구글: 여기서 넣은 일정이 구글에 들어감");
+
+    // 반복 일정: 처음엔 한 건(원본) → 날마다 나뉜 일정이 오면 원본은 빠짐 (겹쳐 보이지 않게)
+    var grep1 = await gs.CreateAsync("me@x.kr", "me@x.kr", new FeatherCalendar.Core.Google.GoogleEventDraft
+    {
+        Summary = "스탠드업", Start = g0.ToDateTime(new TimeOnly(8, 30)), End = g0.ToDateTime(new TimeOnly(8, 45)),
+        Recurrence = new Recurrence { Kind = RepeatKind.Daily, Count = 3 },
+    }, gct);
+    Check(fg.LastInsertRecurrence?.StartsWith("RRULE:FREQ=DAILY") == true, "구글: 반복 규칙을 함께 보냄");
+    await gs.PollChangesAsync(gct);
+    var stand = gs.EventsBetween(g0.AddDays(-1), g0.AddDays(40)).Where(e => e.Summary == "스탠드업").ToList();
+    Check(stand.Count == 3 && stand.All(e => e.RecurringEventId == grep1!.EventId), $"구글: 반복 일정은 날마다 한 건씩 (원본 빠짐) — {stand.Count}건");
+
+    // 인터넷이 없을 때 넣은 것 → 올라가면 새 키로 바뀜 알림 (형광펜·메모 옮겨 달기)
+    fg.Down = true;
+    string? oldKey = null, newKey = null;
+    gs.KeyReplaced += (o, n) => { oldKey = o; newKey = n; };
+    var off = await gs.CreateAsync("me@x.kr", "me@x.kr", new FeatherCalendar.Core.Google.GoogleEventDraft
+    {
+        Summary = "오프라인 일정", Start = g0.AddDays(3).ToDateTime(new TimeOnly(10, 0)), End = g0.AddDays(3).ToDateTime(new TimeOnly(11, 0)),
+    }, gct);
+    Check(off is { Pending: true } && gs.PendingCount == 1, "구글: 인터넷이 없으면 올리기 대기");
+    fg.Down = false;
+    await gs.PollChangesAsync(gct);
+    Check(gs.PendingCount == 0 && oldKey == off!.Key && newKey != null && newKey != oldKey && fg.Has(newKey.Split('|')[2], "오프라인 일정"),
+        "구글: 인터넷이 돌아오면 올라가고 새 키를 알려 줌");
+    gs.Flush();
+    try { Directory.Delete(gdir, true); } catch { }
+}
+
 try { Directory.Delete(tmp, true); } catch { }
 
 Console.WriteLine();
@@ -370,4 +469,93 @@ sealed class FakeRemote : ISyncRemote
 
     public Task<RemoteDoc?> GetAsync(string space, string id, CancellationToken ct) =>
         Task.FromResult(_docs.TryGetValue((space, id), out var d) ? d : null);
+}
+
+sealed class PlainProtector : ISecretProtector
+{
+    public string Protect(string plain) => plain;
+    public string? Unprotect(string protectedText) => protectedText;
+}
+
+/// <summary>시험용 가짜 구글 캘린더 서버 (토큰 · 일정 목록 · 바뀐 것만 · 넣기). 반복 일정은 날마다 한 건씩 펼쳐서 돌려줌</summary>
+sealed class FakeGoogle : HttpMessageHandler
+{
+    private sealed class Ev
+    {
+        public string Id = "", Summary = "", Status = "confirmed";
+        public string? RecurringId;
+        public DateTime Start, End, UpdatedUtc;
+    }
+    private readonly Dictionary<string, Ev> _ev = new();
+    private int _n;
+    public int ListCalls;
+    public string LastQuery = "";
+    public string? LastInsertRecurrence;
+    public bool Down;
+
+    public void Put(string id, string summary, DateTime start, DateTime end, string? recurringId = null)
+    {
+        lock (_ev) _ev[id] = new Ev { Id = id, Summary = summary, Start = start, End = end, RecurringId = recurringId, UpdatedUtc = DateTime.UtcNow };
+    }
+    public void Cancel(string id) { lock (_ev) { _ev[id].Status = "cancelled"; _ev[id].UpdatedUtc = DateTime.UtcNow; } }
+    public bool Has(string id, string summary) { lock (_ev) return _ev.TryGetValue(id, out var e) && e.Summary == summary && e.Status == "confirmed"; }
+
+    private static string Iso(DateTime local) =>
+        new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeZoneInfo.Local.GetUtcOffset(local)).ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
+
+    private static System.Text.Json.Nodes.JsonObject Json(Ev e) => new()
+    {
+        ["id"] = e.Id, ["status"] = e.Status, ["summary"] = e.Summary,
+        ["recurringEventId"] = e.RecurringId,
+        ["start"] = new System.Text.Json.Nodes.JsonObject { ["dateTime"] = Iso(e.Start) },
+        ["end"] = new System.Text.Json.Nodes.JsonObject { ["dateTime"] = Iso(e.End) },
+        ["updated"] = e.UpdatedUtc.ToString("o", CultureInfo.InvariantCulture),
+    };
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        if (Down) throw new HttpRequestException("인터넷 없음 (시험)");
+        var url = req.RequestUri!;
+        string body = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : "";
+        HttpResponseMessage Ok(string json) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json") };
+        if (url.Host == "oauth2.googleapis.com") return Ok("{\"access_token\":\"t\",\"expires_in\":3600}");
+        if (req.Method == HttpMethod.Get && url.AbsolutePath.EndsWith("/events"))
+        {
+            ListCalls++;
+            LastQuery = url.Query;
+            var q = System.Web.HttpUtility.ParseQueryString(url.Query);
+            DateTime? since = q["updatedMin"] is string um ? DateTime.Parse(um, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal) : null;
+            var items = new System.Text.Json.Nodes.JsonArray();
+            lock (_ev)
+                foreach (var e in _ev.Values)
+                {
+                    if (since != null ? e.UpdatedUtc < since : e.Status == "cancelled") continue;
+                    if (e.RecurringId == null && _ev.Values.Any(x => x.RecurringId == e.Id)) continue; // 펼친 반복의 원본은 안 줌
+                    items.Add(Json(e));
+                }
+            return Ok(new System.Text.Json.Nodes.JsonObject { ["items"] = items }.ToJsonString());
+        }
+        if (req.Method == HttpMethod.Post && url.AbsolutePath.EndsWith("/events"))
+        {
+            var j = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+            var id = "n" + (++_n);
+            var start = DateTimeOffset.Parse((string)j["start"]!["dateTime"]!, CultureInfo.InvariantCulture).LocalDateTime;
+            var end = DateTimeOffset.Parse((string)j["end"]!["dateTime"]!, CultureInfo.InvariantCulture).LocalDateTime;
+            Put(id, (string)j["summary"]!, start, end);
+            var rule = (j["recurrence"] as System.Text.Json.Nodes.JsonArray)?.Select(x => (string?)x).FirstOrDefault();
+            if (rule != null)
+            {
+                LastInsertRecurrence = rule;
+                // 하루씩 3번 (COUNT=3) 펼침
+                for (int i = 0; i < 3; i++)
+                    Put($"{id}_{start.AddDays(i):yyyyMMdd'T'HHmmss}", (string)j["summary"]!, start.AddDays(i), end.AddDays(i), id);
+            }
+            Ev made;
+            lock (_ev) made = _ev[id];
+            var res = Json(made);
+            if (rule != null) res["recurrence"] = new System.Text.Json.Nodes.JsonArray(rule);
+            return Ok(res.ToJsonString());
+        }
+        return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { Content = new StringContent("{}") };
+    }
 }

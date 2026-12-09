@@ -332,11 +332,24 @@ internal static class Smoke
         ok &= Save((Visual)host.Calendar.Content, 380, MiniHeight(host.Calendar), Path.Combine(outDir, "3b-mini-dark.png"), log, dark: true);
         host.ToggleMode();
 
-        // 4) 창들
+        // 4) 창들 — 새 일정 창 하나는 구글 연결 전 모양, 나머지는 구글 캘린더가 연결된 모양으로 (주고받지는 않음)
+        host.NewEvent(today.AddDays(1), null);
+        host.Google.Offline = true;
+        host.Settings.GoogleAccounts.Add(new GoogleAccountInfo
+        {
+            Email = "team@featherx.kr",
+            Calendars =
+            {
+                new GoogleCalendarInfo { Id = "team@featherx.kr", Name = "내 캘린더", Primary = true, AccessRole = "owner", Color = "#4285F4" },
+                new GoogleCalendarInfo { Id = "biz@group.calendar.google.com", Name = "기술사업팀", AccessRole = "writer", Color = "#33B679" },
+            },
+        });
+        log.AppendLine($"새 일정 기본 자리: {host.DefaultEventTarget()} · 깃털에만 있는 일정 {host.LocalOnlyEvents().Count}개");
         log.AppendLine("창 여는 중…");
         Progress(Path.Combine(outDir, "x"), log);
         host.OpenDay(today);
         host.NewEvent(today, new TimeOnly(10, 15));
+        host.NewTodo(today);
         // 반복 일정·반복 할 일 고치기 창 (반복 설명 줄 확인)
         var weeklyEv = host.Store.Live<EventItem>().First(e => e.Recurrence?.Kind == RepeatKind.Weekly);
         host.OpenRef(weeklyEv.Id, today, false);
@@ -388,7 +401,7 @@ internal static class Smoke
         // 설정의 다른 쪽
         var settings = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault();
         if (settings != null)
-            foreach (var page in new[] { "sync", "alarm", "privacy" })
+            foreach (var page in new[] { "google", "sync", "alarm", "privacy" })
             {
                 settings.Go(page);
                 DoEvents();

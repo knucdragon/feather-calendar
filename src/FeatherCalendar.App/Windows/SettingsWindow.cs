@@ -222,7 +222,7 @@ internal sealed class SettingsWindow : FeatherWindow
     private void PageGoogle(StackPanel p)
     {
         p.Children.Add(U.PageHead(Emo.Calendar, "구글 캘린더",
-            "구글 캘린더 일정을 보고, 여기서 만들고·고치고·지우면 구글에도 그대로 반영돼요. 형광펜·메모는 구글에 올리지 않고 깃털 동기화로만 오가요."));
+            "구글 캘린더와 양쪽으로 맞춰요. 여기서 넣고·고치고·지우면 구글에 바로 반영되고, 구글(휴대폰·웹)에서 바뀐 것은 30초 안에 여기에도 보여요. 형광펜·메모는 구글에 올리지 않고 깃털 동기화로만 오가요."));
         var cfg = _host.Google.Config;
         if (!cfg.IsConfigured)
         {
@@ -266,6 +266,50 @@ internal sealed class SettingsWindow : FeatherWindow
             }
             p.Children.Add(Group(box));
         }
+        // ── 구글 캘린더와 맞추기: 새 일정 넣을 달력 · 깃털에만 있는 일정 옮기기
+        var gTargets = _host.EventTargets().Where(o => ((string?)o.Value ?? "").StartsWith("g:")).ToList();
+        if (gTargets.Count > 0)
+        {
+            var defTarget = _host.DefaultEventTarget();
+            var pick = U.OptCombo(gTargets, gTargets.Any(o => (string?)o.Value == defTarget) ? defTarget : gTargets[0].Value, "PillCombo");
+            pick.SelectionChanged += (_, _) => { if (U.Val<string>(pick) is string v) { S.LastEventTarget = v; Changed(false); } };
+            var last = _host.Google.LastFetchUtc is DateTime lf ? $"마지막 확인 {lf.ToLocalTime():HH:mm:ss}" : "아직 확인 전";
+            var box = U.V(
+                U.Section(Emo.Sync, "구글 캘린더와 맞추기"),
+                U.Sub($"새 일정은 구글 캘린더에 바로 들어가요. 넣을 때 '내 할 일로 넣기'를 고르면 깃털에만 남아요. · {last}", 12),
+                U.Row("새 일정 넣을 달력", "일정 창·빠른 입력에서 처음 골라져 있는 달력", pick, 230));
+            var local = _host.LocalOnlyEvents();
+            int lunar = _host.Store.Live<EventItem>().Count(e => !GoogleRrule.Supported(e.Recurrence));
+            if (local.Count > 0)
+            {
+                var moveRow = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+                var moveBtn = U.Btn(Emo.Calendar, "구글 캘린더로 모두 옮기기", async () =>
+                {
+                    var to = U.Val<string>(pick) ?? defTarget;
+                    var calName = (pick.SelectedItem as Opt)?.Label.Split(" · ")[0] ?? "구글 캘린더";
+                    if (!Ask.Confirm(this, Emo.Calendar, $"깃털에만 있는 일정 {local.Count}개를 구글 캘린더로 옮길까요?",
+                            $"'{calName}' 달력에 넣고, 휴대폰 등 다른 곳의 구글 캘린더에도 보여요. 형광펜·메모·마감은 그대로 붙어 있고, 깃털 쪽 것은 휴지통으로 가요(되살릴 수 있어요).",
+                            "옮기기")) return;
+                    IsEnabled = false;
+                    try
+                    {
+                        var (moved, failed) = await _host.MoveLocalEventsToGoogleAsync(to);
+                        _host.Toast($"일정 {moved}개를 구글 캘린더로 옮겼어요",
+                            failed > 0 ? $"{failed}개는 옮기지 못해 깃털에 그대로 뒀어요" : "이제 구글 캘린더와 함께 맞춰져요", null);
+                    }
+                    finally { IsEnabled = true; }
+                    Render("google");
+                }, "PrimaryPill", "깃털에만 있던 일정을 구글 캘린더로 옮겨요", 15);
+                DockPanel.SetDock(moveBtn, Dock.Right);
+                moveRow.Children.Add(moveBtn);
+                moveRow.Children.Add(U.V(U.T($"깃털에만 있는 일정 {local.Count}개", 13.5, FontWeights.Medium),
+                    U.Sub("구글에 올리지 않고 내 기기끼리만 맞추던 일정이에요", 12)));
+                box.Children.Add(moveRow);
+            }
+            if (lunar > 0) box.Children.Add(U.Hint($"음력 반복 일정 {lunar}개는 구글 캘린더가 지원하지 않아 깃털에만 둬요"));
+            p.Children.Add(Group(box));
+        }
+
         var add = U.Btn(Emo.Plus, _host.Google.HasAccounts ? "구글 계정 더 연결 (회사·개인 등)" : "구글 계정 연결하기", async () => await Connect(null), "PrimaryPill", null, 14);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.IsEnabled = cfg.IsConfigured;
@@ -311,7 +355,7 @@ internal sealed class SettingsWindow : FeatherWindow
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(6));
             _host.Toast("브라우저에서 구글 로그인을 해 주세요", "로그인하고 권한을 허용하면 자동으로 돌아와요", null);
             var acc = await _host.Google.ConnectAsync(AppHost.OpenUrl, hint, cts.Token);
-            _host.Toast("구글 캘린더를 연결했어요", $"{acc.Email} · 달력 {acc.Calendars.Count}개", null);
+            _host.Toast("구글 캘린더를 연결했어요", $"{acc.Email} · 이제 새 일정은 구글 캘린더에 바로 들어가요", null);
             _host.Google.Invalidate();
             _host.EnsureGoogleRange(null);
             ShowAndFocus();

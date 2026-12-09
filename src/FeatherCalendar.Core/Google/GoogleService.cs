@@ -81,6 +81,8 @@ public sealed class GoogleService
     public event Action<string>? Problem;
     /// <summary>구글이 새 일정을 받지 않음 (권한 없음 등) — 내용은 넘겨줌</summary>
     public event Action<GoogleEventDraft, string>? InsertRejected;
+    /// <summary>인터넷이 없을 때 넣어 둔 일정이 구글에 올라가 키가 바뀜 (옛 임시 키, 새 키) — 형광펜·메모를 옮겨 달 때 씀</summary>
+    public event Action<string, string>? KeyReplaced;
 
     private void ScheduleSave()
     {
@@ -226,8 +228,12 @@ public sealed class GoogleService
     // ───────────── 받아오기 ─────────────
 
     /// <summary>기간의 일정을 받아 둠. 최근(maxAge 안)에 받은 기간이면 건너뜀</summary>
+    /// <summary>점검(스모크)용: 구글과 주고받지 않음 — 화면만 그려 볼 때</summary>
+    public bool Offline { get; set; }
+
     public async Task RefreshRangeAsync(DateOnly from, DateOnly to, TimeSpan maxAge, CancellationToken ct)
     {
+        if (Offline) return;
         bool changed = false;
         await FlushOutboxAsync(ct);
         foreach (var (acc, cal) in VisibleCalendars().ToList())
@@ -277,6 +283,87 @@ public sealed class GoogleService
         }
     }
 
+    private readonly Dictionary<string, DateTime> _polledUtc = new();
+    private int _polling;
+
+    /// <summary>
+    /// 구글 쪽에서 바뀐 일정만 받아 반영 (거의 실시간 동기화). 받아 둔 기간 안의 일정만 보며, 바뀐 게 없으면 요청 한 번으로 끝.
+    /// 반영하지 못한 내 쪽 작업(올리기 대기)이 있는 일정은 덮어쓰지 않음
+    /// </summary>
+    public async Task PollChangesAsync(CancellationToken ct)
+    {
+        if (Offline || !HasAccounts || Interlocked.Exchange(ref _polling, 1) == 1) return;
+        try
+        {
+            await FlushOutboxAsync(ct);
+            bool changed = false;
+            foreach (var (acc, cal) in VisibleCalendars().ToList())
+            {
+                if (acc.NeedsReconnect) continue;
+                var key = $"{acc.Email}|{cal.Id}";
+                DateOnly from, to;
+                DateTime since;
+                HashSet<string> busy;
+                lock (_gate)
+                {
+                    var ranges = _cache.Ranges.Where(r => r.CalendarKey == key).ToList();
+                    if (ranges.Count == 0) continue; // 아직 한 번도 안 받았으면 전체 받기가 맡음
+                    from = ranges.Min(r => r.From);
+                    to = ranges.Max(r => r.To);
+                    since = _polledUtc.TryGetValue(key, out var p) ? p : ranges.Max(r => r.FetchedUtc);
+                    busy = new HashSet<string>(_cache.Outbox.Where(o => o.Account == acc.Email && o.CalendarId == cal.Id && o.EventId != null).Select(o => o.EventId!));
+                }
+                var startedUtc = DateTime.UtcNow;
+                try
+                {
+                    var token = await TokenAsync(acc, ct);
+                    // 2분 겹쳐서 물어봄 (구글 서버 시각과 이 PC 시각이 조금 달라도 빠지지 않게)
+                    var changes = await _api.ListChangesAsync(token, acc.Email, cal, ColorsOf(acc.Email),
+                        from.ToDateTime(TimeOnly.MinValue), to.AddDays(1).ToDateTime(TimeOnly.MinValue), since.AddMinutes(-2), ct);
+                    lock (_gate)
+                    {
+                        foreach (var (eventId, ev) in changes)
+                        {
+                            // 올리기를 기다리는 내 수정이 있으면 그것이 먼저
+                            if (busy.Contains(eventId) || busy.Any(b => eventId.StartsWith(b + "_", StringComparison.Ordinal))) continue;
+                            var k = $"{key}|{eventId}";
+                            // 방금 넣은 반복 일정은 처음엔 한 건(원본)으로 들고 있다가, 날마다 나뉜 일정이 오면 원본을 뺌 (겹쳐 보이지 않게)
+                            if (ev?.RecurringEventId is string master && _cache.Events.Remove($"{key}|{master}")) changed = true;
+                            if (ev == null)
+                            {
+                                if (_cache.Events.Remove(k)) changed = true;
+                            }
+                            else
+                            {
+                                // 겹쳐 물어본 2분 동안 같은 일정이 또 오므로, 내용이 실제로 달라졌을 때만 다시 그림
+                                if (!_cache.Events.TryGetValue(k, out var old) || JsonSerializer.Serialize(old, Json.Options) != JsonSerializer.Serialize(ev, Json.Options))
+                                    changed = true;
+                                _cache.Events[k] = ev;
+                            }
+                        }
+                        _polledUtc[key] = startedUtc;
+                    }
+                    LastError = null;
+                }
+                catch (GoogleAuthException) { lock (_gate) _tokens.Remove(acc.Email); }
+                catch (OperationCanceledException) { throw; }
+                catch (GoogleApiException ex) when ((int)ex.Status == 410)
+                {
+                    // 구글이 '너무 오래전부터 바뀐 것'은 못 준다고 하면 그 달력은 다음에 전체를 새로 받음
+                    lock (_gate) { _cache.Ranges.RemoveAll(r => r.CalendarKey == key); _polledUtc.Remove(key); }
+                }
+                catch (Exception ex) { LastError = ex.Message; }
+            }
+            LastFetchUtc = DateTime.UtcNow;
+            if (changed)
+            {
+                ScheduleSave();
+                Changed?.Invoke();
+            }
+        }
+        finally { Interlocked.Exchange(ref _polling, 0); }
+    }
+
     /// <summary>다음 새로 고침 때 모두 다시 받게 함</summary>
     public void Invalidate()
     {
@@ -307,7 +394,7 @@ public sealed class GoogleService
         }
         ScheduleSave();
         Changed?.Invoke();
-        await FlushOutboxAsync(ct);
+        await FlushOutboxAsync(ct, wait: true);
         // 올라갔으면 임시 일정은 지워지고 새 키로 바뀌므로, 바뀐 일정을 돌려줌 (그래야 형광펜·메모·마감을 바로 달 수 있음)
         lock (_gate)
             return _cache.Events.TryGetValue(temp.Key, out var still) ? still
@@ -360,10 +447,12 @@ public sealed class GoogleService
 
     private readonly SemaphoreSlim _flushLock = new(1, 1);
 
-    public async Task FlushOutboxAsync(CancellationToken ct)
+    /// <param name="wait">다른 쪽에서 올리는 중이면 끝날 때까지 기다림 (새로 넣은 일정이 올라갔는지 바로 알아야 할 때)</param>
+    public async Task FlushOutboxAsync(CancellationToken ct, bool wait = false)
     {
-        if (!await _flushLock.WaitAsync(0, ct)) return;
+        if (Offline || !await _flushLock.WaitAsync(wait ? 20000 : 0, ct)) return;
         bool changed = false;
+        var replaced = new List<(string Old, string New)>();
         try
         {
             while (true)
@@ -397,6 +486,7 @@ public sealed class GoogleService
                                     {
                                         if (_createdFromTemp.Count > 64) _createdFromTemp.Clear();
                                         _createdFromTemp[op.TempKey] = created;
+                                        replaced.Add((op.TempKey, created.Key));
                                     }
                                 }
                             }
@@ -438,6 +528,10 @@ public sealed class GoogleService
         finally
         {
             _flushLock.Release();
+            foreach (var (o, n) in replaced)
+            {
+                try { KeyReplaced?.Invoke(o, n); } catch { /* 받는 쪽 문제로 올리기가 멈추지 않게 */ }
+            }
             if (changed)
             {
                 ScheduleSave();

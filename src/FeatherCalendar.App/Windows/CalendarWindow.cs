@@ -26,6 +26,8 @@ internal sealed class CalendarWindow : Window
     public CalendarWindow(AppHost host)
     {
         _host = host;
+        // 달력을 누르면 구글에서 바뀐 것을 바로 한 번 받아 봄 (휴대폰에서 방금 넣은 일정도 곧바로 보이게)
+        Activated += (_, _) => _host.PollGoogle();
         var today = DateOnly.FromDateTime(DateTime.Today);
         _month = new DateOnly(today.Year, today.Month, 1);
         _selected = today;
@@ -764,7 +766,7 @@ internal sealed class CalendarWindow : Window
             line = row;
         }
         line.Cursor = Cursors.Hand;
-        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : DateOnly.FromDateTime(e.Start) == DateOnly.FromDateTime(e.End) ? $"{e.Start:HH:mm}~{e.End:HH:mm}" : $"{e.Start:M/d HH:mm} ~ {e.End:M/d HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{e.CalendarName}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}{(e.IsDeadline ? "\n마감" : "")}";
+        line.ToolTip = $"{e.Title}\n{(e.AllDay ? "종일" : DateOnly.FromDateTime(e.Start) == DateOnly.FromDateTime(e.End) ? $"{e.Start:HH:mm}~{e.End:HH:mm}" : $"{e.Start:M/d HH:mm} ~ {e.End:M/d HH:mm}")}{(e.Location != null ? " · " + e.Location : "")}\n{_host.SourceLabel(e)}{(e.Overlaps ? "\n다른 일정과 시간이 겹쳐요" : "")}{(e.IsDeadline ? "\n마감" : "")}";
         line.MouseLeftButtonUp += (_, ev) => { ev.Handled = true; _host.OpenEntry(e); };
         line.MouseLeftButtonDown += (_, ev) => { if (ev.ClickCount >= 2) ev.Handled = true; };
         MakeDraggable(line, "ev|" + (e.Source == EntrySource.Google ? "g|" : "l|") + e.Ref + "|" + e.OccurrenceDate.ToString("yyyyMMdd"));
