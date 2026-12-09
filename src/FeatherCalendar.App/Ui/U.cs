@@ -614,7 +614,8 @@ internal class FeatherWindow : Window
         DockPanel.SetDock(_footer, Dock.Bottom);
         dock.Children.Add(_footer);
         dock.Children.Add(_body);
-        _root = new Border { Background = Theme.Brush(Theme.Back), Child = dock };
+        // 1px 테두리: 창끼리 겹쳐도(같은 바탕색) 경계가 보이게 — 그림자가 안 그려지는 환경에서도 뒤 창 글자가 잘려 '깨져' 보이지 않음
+        _root = new Border { Background = Theme.Brush(Theme.Back), BorderBrush = Theme.Brush(Theme.WindowEdge), BorderThickness = new Thickness(1), Child = dock };
         // 창 테두리 그림자(WindowChrome) 때문에 윈도가 창 전체를 '비칠 수 있는 바탕'으로 보고 글자를 회색조로만 그림
         // → 바탕이 불투명하므로 ClearType를 다시 허용 (글자가 훨씬 또렷해짐)
         RenderOptions.SetClearTypeHint(_root, ClearTypeHint.Enabled);
@@ -632,6 +633,7 @@ internal class FeatherWindow : Window
         {
             // 최대화하면 창 틀만큼 안으로 (내용이 화면 밖으로 밀리지 않게)
             _root.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+            _root.BorderThickness = WindowState == WindowState.Maximized ? new Thickness(0) : new Thickness(1);
         };
         SourceInitialized += (_, _) => RoundCorners(this);
     }

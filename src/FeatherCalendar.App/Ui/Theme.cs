@@ -73,6 +73,9 @@ internal static class Theme
     public static Color Feather { get; private set; } = Hex("#FFC43D");
     public static Color FeatherSoft { get; private set; } = Hex("#FFF6D9");
 
+    /// <summary>창 테두리 (겹친 창끼리 경계가 보이게)</summary>
+    public static Color WindowEdge { get; private set; } = Hex("#D3CCBF");
+
     /// <summary>설정 묶음 칸 바탕 (처음 모양은 살짝 따뜻한 흰색)</summary>
     public static Color GroupBack { get; private set; } = Hex("#FFFDF9");
 
@@ -106,6 +109,7 @@ internal static class Theme
         Back = Hex(C("#F7F4EE"));
         Hover = Hex(C("#F4F0E9"));
         GroupBack = Hex(C("#FFFDF9"));
+        WindowEdge = Hex(k == SkinKind.Classic ? "#D3CCBF" : "#CDD2D8");
         AccentSoft = Hex(k == SkinKind.Classic ? "#ECEFFE" : "#EEF1FE");
         Holiday = Hex(k == SkinKind.Classic ? "#EE5A5F" : "#F04452");
         Saturday = Hex(k == SkinKind.Classic ? "#4677E6" : "#3D7BF0");

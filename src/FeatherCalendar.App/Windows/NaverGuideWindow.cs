@@ -200,7 +200,33 @@ internal sealed class NaverGuideWindow : FeatherWindow
     {
         if (_open != null) { _open.ShowAndFocus(); return; }
         _open = new NaverGuideWindow(host, presetId);
+        _open.PlaceBesideSettings();
         _open.ShowAndFocus();
+    }
+
+    /// <summary>설정 창이 떠 있으면 그 옆에 놓음 (겹치면 같은 바탕색이라 뒤 창 글자가 잘려 깨진 것처럼 보임)</summary>
+    private void PlaceBesideSettings()
+    {
+        var s = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault(w => w.IsVisible && w.WindowState == WindowState.Normal);
+        if (s == null) return;
+        var wa = SystemParameters.WorkArea;
+        double sw = s.ActualWidth > 0 ? s.ActualWidth : s.Width, sh = s.ActualHeight > 0 ? s.ActualHeight : s.Height;
+        bool settingsOnPrimary = s.Left >= wa.Left - 8 && s.Left + sw <= wa.Right + 8;
+        double top = Math.Max(wa.Top, Math.Min(s.Top, wa.Bottom - Height));
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        if (settingsOnPrimary && s.Left + sw + 12 + Width <= wa.Right) { Left = s.Left + sw + 12; Top = top; }
+        else if (settingsOnPrimary && s.Left - 12 - Width >= wa.Left) { Left = s.Left - 12 - Width; Top = top; }
+        else
+        {
+            // 옆에 자리가 없으면 비켜서 겹침 (테두리·제목줄이 보이게)
+            Left = s.Left + 56;
+            Top = s.Top + 44;
+            if (settingsOnPrimary)
+            {
+                Left = Math.Max(wa.Left, Math.Min(Left, wa.Right - Width));
+                Top = Math.Max(wa.Top, Math.Min(Top, wa.Bottom - Math.Min(Height, sh)));
+            }
+        }
     }
 
     /// <summary>시험 화면용: 장면 하나로 바로 가서 멈춤</summary>
