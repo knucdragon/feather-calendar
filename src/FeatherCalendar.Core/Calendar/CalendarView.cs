@@ -30,6 +30,10 @@ public sealed class EventEntry
     public bool Overlaps { get; set; }
     public string? CalendarName { get; init; }
     public bool Editable { get; init; } = true;
+    /// <summary>네이버 캘린더 일정</summary>
+    public bool Naver { get; init; }
+    /// <summary>'구글+네이버'로 함께 넣어 묶인 일정 (달력에는 구글 쪽 하나만 보임)</summary>
+    public bool Twin { get; init; }
 
     public bool IsTimed => !AllDay;
     public string TimeLabel => AllDay ? "종일" : Start.ToString("HH:mm");
@@ -150,9 +154,26 @@ public sealed class CalendarView
         // 구글 일정 (+ 형광펜·메모 덧붙임)
         if (_google != null)
         {
-            var notes = _store.Live<AnnotationItem>().ToDictionary(a => a.GoogleKey, a => a);
-            foreach (var g in _google.EventsBetween(from, to))
+            var notes = new Dictionary<string, AnnotationItem>();
+            foreach (var a in _store.Live<AnnotationItem>()) notes[a.GoogleKey] = a;
+            var all = _google.EventsBetween(from, to);
+            // '구글+네이버' 묶음: 구글 쪽이 있으면 네이버 쪽은 숨기고 구글 쪽에 표시 (반복이면 원본끼리 묶여 있어 같은 날 것으로 짝지음)
+            static DateOnly Day(GoogleEvent e) =>
+                e.OriginalDate ?? (e.RecurringEventId != null && e.EventId.Length >= e.RecurringEventId.Length + 9
+                    && DateOnly.TryParseExact(e.EventId.Substring(e.RecurringEventId.Length + 1, 8), "yyyyMMdd", out var d) ? d : e.StartDate);
+            string? TwinOf(GoogleEvent e) =>
+                notes.TryGetValue(e.Key, out var a) && a.TwinKey != null ? a.TwinKey
+                : e.RecurringEventId != null && notes.TryGetValue($"{e.CalendarKey}|{e.RecurringEventId}", out var m) && m.TwinKey != null ? m.TwinKey : null;
+            var present = new HashSet<string>(all.Select(e => e.Key));
+            var presentSeries = new HashSet<string>(all.Where(e => e.RecurringEventId != null).Select(e => $"{e.CalendarKey}|{e.RecurringEventId}|{Day(e)}"));
+            bool TwinShown(GoogleEvent e, string twin) =>
+                present.Contains(twin) || e.RecurringEventId != null && presentSeries.Contains($"{twin}|{Day(e)}");
+            foreach (var g in all)
             {
+                bool naver = FeatherCalendar.Core.Naver.NaverEvents.IsNaver(g.Account);
+                var twin = TwinOf(g);
+                if (naver && twin != null && !FeatherCalendar.Core.Naver.NaverEvents.IsNaver(twin) && TwinShown(g, twin)) continue;
+                bool isTwin = twin != null && TwinShown(g, twin);
                 notes.TryGetValue(g.Key, out var an);
                 var calName = _google.CalendarOf(g.Account, g.CalendarId)?.Name;
                 for (var d = g.StartDate < from ? from : g.StartDate; d <= g.LastDate && d <= to; d = d.AddDays(1))
@@ -163,7 +184,7 @@ public sealed class CalendarView
                             Color = g.Color, Location = g.Location, Ref = g.Key, OccurrenceDate = g.StartDate,
                             Recurring = g.RecurringEventId != null, Highlight = an?.Highlight, HasNote = !string.IsNullOrWhiteSpace(an?.Note),
                             IsDeadline = an?.IsDeadline ?? false, Pending = g.Pending, Reminders = g.Reminders, CalendarName = calName,
-                            Editable = g.CanEdit,
+                            Editable = g.CanEdit, Naver = naver, Twin = isTwin,
                         });
             }
         }

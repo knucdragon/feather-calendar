@@ -459,12 +459,15 @@ internal sealed class CalendarWindow : Window
 
         // 오른쪽: 도구
         var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 0) };
-        if (_host.Google.Accounts.Any(a => a.NeedsReconnect))
-        {
-            var warn = U.Btn(Emo.Warn, "구글 다시 연결", () => _host.OpenSettings("google"), "Pill", "구글 연결이 만료됐어요");
-            warn.Foreground = B(_pal.Warn);
-            tools.Children.Add(warn);
-        }
+        foreach (var naver in new[] { false, true })
+            if (_host.Google.Accounts.Any(a => a.NeedsReconnect && a.IsNaver == naver))
+            {
+                var warn = naver
+                    ? U.Btn(Emo.Warn, "네이버 다시 연결", () => _host.OpenSettings("naver"), "Pill", "네이버 연결이 끊겼어요 (애플리케이션 비밀번호를 지웠거나 바뀌었을 때)")
+                    : U.Btn(Emo.Warn, "구글 다시 연결", () => _host.OpenSettings("google"), "Pill", "구글 연결이 만료됐어요");
+                warn.Foreground = B(_pal.Warn);
+                tools.Children.Add(warn);
+            }
         var add = U.Btn("＋  새로 만들기", () => _host.OpenQuickAdd(), "PrimaryPill", $"일정·할 일을 한 줄로 넣기 ({s.Hotkeys.QuickAdd})");
         add.Height = Fs(36);
         add.FontSize = Fs(13);

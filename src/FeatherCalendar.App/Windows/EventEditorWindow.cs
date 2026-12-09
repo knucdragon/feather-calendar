@@ -1,6 +1,7 @@
 using System.Globalization;
 using FeatherCalendar.App.Services;
 using FeatherCalendar.App.Ui;
+using FeatherCalendar.Core.Naver;
 
 namespace FeatherCalendar.App.Windows;
 
@@ -16,6 +17,14 @@ internal sealed class EventEditorWindow : FeatherWindow
     private readonly DateOnly? _occurrence;   // 반복 일정에서 고른 날
     private readonly TextBox _title;
     private readonly ComboBox _target;
+    // 새 일정: 넣을 곳(내 할 일·구글·네이버·구글+네이버·깃털)과 '구글+네이버'일 때 네이버 쪽 달력
+    private string _dest = AppHost.DestLocal;
+    private readonly List<string> _destKeys = new();
+    private readonly Border? _destView;
+    private readonly ComboBox _target2;
+    private readonly StackPanel _targetRow;
+    private readonly TextBlock _targetLabel1, _targetLabel2;
+    private readonly string _svc;   // 고치는 일정이 어디 것인지: 구글 · 네이버
     private readonly CheckBox _allDay;
     private readonly DateField _startDate, _endDate;
     private readonly ComboBox _startTime, _endTime;
@@ -140,48 +149,64 @@ internal sealed class EventEditorWindow : FeatherWindow
         (var titleHost, _title) = U.Input(local?.Title ?? google?.Summary ?? title ?? "", "무슨 일정인가요?", "TitleBox");
         root.Children.Add(titleHost);
 
-        // ── 어디에 넣을까요: 구글 캘린더(구글과 실시간으로 맞춤) / 내 할 일(깃털에만)
-        bool googleOn = host.Google.WritableCalendars().Any();
+        // ── 어디에 넣을까요: 내 할 일 · 구글 · 네이버 · 구글+네이버 (연결된 곳만)
+        _svc = google != null && NaverEvents.IsNaver(google.Account) ? "네이버" : "구글";
+        _target2 = U.OptCombo(Array.Empty<Opt>(), null, "PillCombo");
+        _target2.MinWidth = 160;
+        _target2.MaxWidth = 260;
         if (isNew)
         {
-            var dest = U.Segmented(new (string, string, string?)[]
+            var dests = host.Destinations(includeTodo: true);
+            _destKeys.AddRange(dests.Select(d => d.Key));
+            _dest = host.DefaultDestination();
+            _destView = U.Segmented(dests.Select(d => (d.Emoji, d.Label, (string?)d.Tip)).ToList(), Math.Max(0, _destKeys.IndexOf(_dest)), i =>
             {
-                (Emo.Calendar, googleOn ? "구글 캘린더에 넣기" : "일정으로 넣기", googleOn ? "구글 캘린더에 바로 들어가고, 휴대폰 등 다른 곳의 구글 캘린더와 함께 맞춰져요" : "이 달력에 일정으로 넣어요"),
-                (Emo.Check, "내 할 일로 넣기", "구글에는 올리지 않고 깃털의 할 일로 넣어요 (체크해서 끝내는 할 일)"),
-            }, 0, i => { if (i == 1) SwitchToTodo(); });
+                if (_destKeys[i] == AppHost.DestTodo) { SwitchToTodo(); return; }
+                SetDest(_destKeys[i]);
+            }, 13);
             var destRow = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
-            if (!googleOn)
-            {
-                var link = U.Btn(Emo.Link, "구글 캘린더 연결하기", () => _host.OpenSettings("google"), "GhostPill", "연결하면 일정이 구글 캘린더에도 들어가요");
-                link.VerticalAlignment = VerticalAlignment.Center;
-                DockPanel.SetDock(link, Dock.Right);
-                destRow.Children.Add(link);
-            }
-            destRow.Children.Add(dest);
+            var links = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!host.HasGoogleCalendar) links.Children.Add(U.Btn("구글 연결", () => _host.OpenSettings("google"), "GhostPill", "구글 캘린더를 연결하면 일정이 구글에도 들어가요"));
+            if (!host.HasNaverCalendar) links.Children.Add(U.Btn("네이버 연결", () => _host.OpenSettings("naver"), "GhostPill", "네이버 캘린더를 연결하면 일정이 네이버에도 들어가요"));
+            DockPanel.SetDock(links, Dock.Right);
+            destRow.Children.Add(links);
+            destRow.Children.Add(_destView);
             root.Children.Add(destRow);
         }
 
-        // 넣을 곳 (구글 달력 먼저, 그 뒤에 '깃털에만' 분류)
-        var targets = google != null ? new List<Opt>()
-            : host.EventTargets(includeGoogle: true, googleSuffix: local != null ? "구글 캘린더로 옮기기" : "구글 캘린더");
+        // 넣을 곳 달력 — 새 일정이면 고른 곳의 달력들, 깃털에만 있던 일정이면 분류 + 구글·네이버로 옮기기
+        var targets = google != null || isNew ? new List<Opt>()
+            : host.EventTargets(includeGoogle: true, googleSuffix: "구글 캘린더로 옮기기", naverSuffix: "네이버 캘린더로 옮기기");
         string current = local != null ? "cat:" + (local.CategoryId ?? CategoryItem.Personal)
             : google != null ? $"g:{google.Account}|{google.CalendarId}"
-            : host.DefaultEventTarget();
+            : host.DefaultTargetOf(_dest == AppHost.DestBoth ? AppHost.DestGoogle : _dest);
         if (google != null)
         {
             var cal = host.Google.CalendarOf(google.Account, google.CalendarId);
-            targets.Add(new Opt { Label = $"{cal?.Name ?? google.CalendarId} · 구글 캘린더", Value = current, Dot = Theme.Brush(cal?.Color ?? "#4285F4") });
+            targets.Add(new Opt { Label = $"{cal?.Name ?? google.CalendarId} · {_svc} 캘린더", Value = current, Dot = Theme.Brush(cal?.Color ?? "#4285F4") });
         }
-        if (!targets.Any(t => (string?)t.Value == current)) current = (string)targets.First().Value!;
         _target = U.OptCombo(targets, current, "PillCombo");
         _target.HorizontalAlignment = HorizontalAlignment.Left;
         _target.MinWidth = 230;
         _target.MaxWidth = 440;
-        _target.Margin = new Thickness(0, 10, 0, 14);
-        _target.ToolTip = "'구글 캘린더'는 구글과 함께 맞춰지고, '깃털에만'은 구글에 올리지 않고 내 기기끼리만 맞춰져요";
-        // 구글 일정을 '깃털에만'으로 내리는 것은 지원하지 않음 (깃털에만 있는 일정은 구글로 옮길 수 있음)
+        _target.ToolTip = "구글·네이버 캘린더는 그쪽과 함께 맞춰지고, '깃털에만'은 내 기기끼리만 맞춰져요";
+        // 구글·네이버 일정을 '깃털에만'으로 내리는 것은 지원하지 않음 (깃털에만 있는 일정은 옮길 수 있음)
         if (google != null) _target.IsEnabled = false;
-        root.Children.Add(_target);
+        _targetRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 14) };
+        _targetLabel1 = U.T("구글", 12.5, FontWeights.Medium, Theme.Brush(Theme.Sub));
+        _targetLabel1.Margin = new Thickness(2, 0, 8, 0);
+        _targetLabel1.VerticalAlignment = VerticalAlignment.Center;
+        var label2 = U.T("네이버", 12.5, FontWeights.Medium, Theme.Brush(Theme.Sub));
+        label2.Margin = new Thickness(14, 0, 8, 0);
+        label2.VerticalAlignment = VerticalAlignment.Center;
+        _targetLabel2 = label2;
+        _targetRow.Children.Add(_targetLabel1);
+        _targetRow.Children.Add(_target);
+        _targetRow.Children.Add(label2);
+        _targetRow.Children.Add(_target2);
+        root.Children.Add(_targetRow);
+        if (isNew) SetDest(_dest);
+        else { _targetLabel1.Visibility = label2.Visibility = _target2.Visibility = Visibility.Collapsed; }
 
         // ── 언제
         _allDay = new CheckBox { Content = new TextBlock { Text = "종일", FontWeight = FontWeights.Medium }, IsChecked = allDay, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0) };
@@ -257,7 +282,9 @@ internal sealed class EventEditorWindow : FeatherWindow
         rr.Children.Add(repCol);
         rr.Children.Add(remCol);
         var rrBox = U.V(rr, _repeatInfo, _untilRow);
-        if (google?.RecurringEventId != null) rrBox.Children.Add(U.Hint("구글 반복 일정은 이 날 일정만 바뀌어요"));
+        if (google?.RecurringEventId != null) rrBox.Children.Add(U.Hint($"{_svc} 반복 일정은 이 날 일정만 바뀌어요"));
+        if (google != null && host.TwinOf(google) != null)
+            rrBox.Children.Add(U.Hint(_svc == "구글" ? "네이버 캘린더에도 함께 넣은 일정이에요 — 고치거나 지우면 양쪽이 같이 바뀌어요" : "구글 캘린더에도 함께 넣은 일정이에요 — 고치거나 지우면 양쪽이 같이 바뀌어요"));
         else if (_occurrence != null) rrBox.Children.Add(U.Hint("저장할 때 이 날만 바꿀지, 반복 전체를 바꿀지 물어봐요"));
         if (_initialReminders.Count > 1)
             rrBox.Children.Add(U.Hint($"알림 {_initialReminders.Count}개 ({string.Join(", ", _initialReminders.OrderByDescending(x => x).Select(ReminderLabel))}) — 바꾸지 않으면 그대로 둬요"));
@@ -272,12 +299,12 @@ internal sealed class EventEditorWindow : FeatherWindow
         var hlCard = _hlCard = U.Card(U.V(U.Section(Emo.Crayon, "형광펜", 13.5), _hlRow, U.Hint("달력에서 이 일정이 형광펜 색으로 칠해져요")));
         _note = new MarkupEditor(local?.Note ?? _annotation?.Note ?? "") { Height = 140 };
         var noteCard = _noteCard = U.Card(U.V(U.Section(Emo.Memo, "메모", 13.5), _note,
-            U.Hint(google != null || isNew ? "메모·형광펜은 깃털 캘린더에만 저장되고 구글에는 올라가지 않아요" : "글자를 고르고 색을 누르면 형광펜이 칠해져요")));
+            U.Hint(google != null || isNew ? $"메모·형광펜은 깃털 캘린더에만 저장되고 {(google != null ? _svc : "구글·네이버")}에는 올라가지 않아요" : "글자를 고르고 색을 누르면 형광펜이 칠해져요")));
         Border? descCard = null;
         if (google != null || host.Google.WritableCalendars().Any())
         {
             _description = new TextBox { Text = google?.Description ?? "", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 140, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top };
-            descCard = U.Card(U.V(U.Section(Emo.Speech, "구글 설명", 13.5), _description, U.Hint("구글 캘린더에 함께 저장되는 설명이에요")));
+            descCard = U.Card(U.V(U.Section(Emo.Speech, "설명", 13.5), _description, U.Hint("구글·네이버 캘린더에 함께 저장되는 설명이에요")));
         }
         _descCard = descCard;
 
@@ -293,7 +320,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         Button? descChip = null;
         if (descCard != null)
         {
-            descChip = SectionChip(Emo.Speech, "구글 설명", descCard, descOn, () => _description!.Focus());
+            descChip = SectionChip(Emo.Speech, "설명", descCard, descOn, () => _description!.Focus());
             chips.Children.Add(descChip);
         }
         root.Children.Add(chips);
@@ -333,6 +360,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         {
             if (local != null) left.Add(U.Btn(Emo.Clock, "이력", () => _host.OpenHistory(0, local.Id), "Ghost", "고치기 전 내용으로 되돌리기"));
             if (google?.HtmlLink != null) left.Add(U.Btn(Emo.Link, "구글에서 열기", () => AppHost.OpenUrl(google.HtmlLink), "Ghost"));
+            else if (google != null && NaverEvents.IsNaver(google.Account)) left.Add(U.Btn(Emo.Link, "네이버에서 열기", () => AppHost.OpenUrl("https://calendar.naver.com/"), "Ghost"));
             if (!readOnly) left.Add(U.Btn(Emo.Trash, "지우기", Delete, "Ghost"));
         }
         var save = U.Btn("저장", Save, "Primary", "저장 (Ctrl+Enter)");
@@ -403,10 +431,35 @@ internal sealed class EventEditorWindow : FeatherWindow
 
     // ───────────── 작성 중 자동 저장 ─────────────
 
+    /// <summary>넣을 곳 바꾸기 — 그곳의 달력들로 고르기 칸을 다시 채움 ('구글+네이버'면 칸 두 개)</summary>
+    private void SetDest(string key)
+    {
+        _dest = key;
+        if (_destView?.Tag is Action<int> paint && _destKeys.IndexOf(key) is int idx and >= 0) paint(idx);
+        bool both = key == AppHost.DestBoth;
+        var main = both ? AppHost.DestGoogle : key;
+        var prev = U.Val<string>(_target);
+        var items = _host.TargetsOf(main);
+        U.FillOpts(_target, items, prev != null && items.Any(o => (string?)o.Value == prev) ? prev : _host.DefaultTargetOf(main));
+        _targetLabel1.Text = key switch { AppHost.DestGoogle or AppHost.DestBoth => "구글", AppHost.DestNaver => "네이버", _ => "분류" };
+        _targetLabel1.Visibility = Visibility.Visible;
+        _targetLabel2.Visibility = _target2.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        if (both)
+        {
+            var n = _host.TargetsOf(AppHost.DestNaver);
+            var prev2 = U.Val<string>(_target2);
+            U.FillOpts(_target2, n, prev2 != null && n.Any(o => (string?)o.Value == prev2) ? prev2 : _host.DefaultTargetOf(AppHost.DestNaver));
+        }
+        _target.MinWidth = both ? 150 : 230;
+        _target.MaxWidth = both ? 230 : 440;
+    }
+
     private Dictionary<string, string?> Capture() => new()
     {
         ["title"] = _title.Text,
         ["target"] = U.Val<string>(_target),
+        ["dest"] = _destView != null ? _dest : null,
+        ["target2"] = _target2.Visibility == Visibility.Visible ? U.Val<string>(_target2) : null,
         ["allDay"] = _allDay.IsChecked == true ? "1" : "0",
         ["sd"] = _startDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         ["st"] = _startTime.Text,
@@ -427,7 +480,16 @@ internal sealed class EventEditorWindow : FeatherWindow
     {
         static DateOnly? Day(string? s) => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var v) ? v : null;
         if (d["title"] is string t) _title.Text = t;
+        if (_destView != null)
+        {
+            // 넣을 곳: 저장해 둔 곳이 지금도 있으면 그대로, 옛 임시 저장이면 달력으로 짐작
+            var dest = d["dest"];
+            if (dest == null && d["target"] is string t0)
+                dest = t0.StartsWith("g:") ? (NaverEvents.IsNaver(t0[2..]) ? AppHost.DestNaver : AppHost.DestGoogle) : AppHost.DestLocal;
+            if (dest != null && dest != AppHost.DestTodo && _destKeys.Contains(dest)) SetDest(dest);
+        }
         if (_target.IsEnabled && d["target"] is string tg) U.SelectValue(_target, tg);
+        if (d["target2"] is string tg2) U.SelectValue(_target2, tg2);
         _allDay.IsChecked = d["allDay"] == "1";
         if (Day(d["sd"]) is DateOnly sd) _startDate.Value = sd;
         if (Day(d["ed"]) is DateOnly ed) _endDate.Value = ed;
@@ -665,18 +727,26 @@ internal sealed class EventEditorWindow : FeatherWindow
         var note = _note.GetMarkup();
 
         if (_google != null) { SaveGoogleExisting(title, start, end, allDay, rec, note); return; }
-        if (target.StartsWith("g:") && !GoogleRrule.Supported(rec))
+        bool both = _destView != null && _dest == AppHost.DestBoth;
+        if ((target.StartsWith("g:") || both) && !GoogleRrule.Supported(rec))
         {
-            // 구글 캘린더에는 음력 반복이 없음 → 깃털에만 넣을지 물어봄
-            int c = Ask.Choice(this, Emo.Moon, "음력 반복은 구글 캘린더에 넣을 수 없어요", "구글 캘린더는 음력 반복을 지원하지 않아요. 이 일정은 깃털에만 넣을까요?",
+            // 구글·네이버 캘린더에는 음력 반복이 없음 → 깃털에만 넣을지 물어봄
+            int c = Ask.Choice(this, Emo.Moon, "음력 반복은 구글·네이버 캘린더에 넣을 수 없어요", "구글·네이버 캘린더는 음력 반복을 지원하지 않아요. 이 일정은 깃털에만 넣을까요?",
                 ("취소", null), ("깃털에만 넣기", "Primary"));
             if (c != 1) return;
             target = _local != null ? "cat:" + (_local.CategoryId ?? CategoryItem.Personal) : "cat:" + _host.Settings.DefaultCategoryId;
+            both = false;
+        }
+        if (both && U.Val<string>(_target2) is string naverTarget && target.StartsWith("g:"))
+        {
+            SaveBoth(target, naverTarget, title, start, end, allDay, rec, note);
+            return;
         }
         if (target.StartsWith("g:") && _local != null) { MoveLocalToGoogle(target[2..], title, start, end, allDay, note); return; }
         if (target.StartsWith("g:")) { SaveGoogleNew(target[2..], title, start, end, allDay, rec, note); return; }
 
         var catId = target[4..];
+        if (_destView != null && _dest == AppHost.DestLocal) _host.RememberTarget(AppHost.DestLocal, null);
         _host.Settings.LastEventTarget = target;
         _host.SaveSettings();
         if (_local != null && _occurrence != null && _local.Recurrence is { IsNone: false })
@@ -735,24 +805,9 @@ internal sealed class EventEditorWindow : FeatherWindow
         Close();
     }
 
-    private void SaveAnnotation(string googleKey, string title, DateTime start, string note)
-    {
-        var id = AnnotationItem.IdFor(googleKey);
-        var existing = _host.Store.Get<AnnotationItem>(id);
-        bool want = _highlight != null || !string.IsNullOrWhiteSpace(note) || _deadline;
-        if (!want)
-        {
-            if (existing != null) _host.Store.Delete(id);
-            return;
-        }
-        var a = existing != null ? (AnnotationItem)existing.Clone() : new AnnotationItem { Id = id, GoogleKey = googleKey };
-        a.Highlight = _highlight;
-        a.Note = string.IsNullOrWhiteSpace(note) ? null : note;
-        a.IsDeadline = _deadline;
-        a.CachedTitle = title;
-        a.CachedDate = DateOnly.FromDateTime(start);
-        _host.Store.Save(a);
-    }
+    private void SaveAnnotation(string googleKey, string title, DateTime start, string note) =>
+        // 묶음('구글+네이버')은 그대로 두고 형광펜·메모·마감만 바꿈
+        _host.SaveAnnotation(googleKey, _highlight, note, _deadline, title, DateOnly.FromDateTime(start));
 
     private GoogleEventDraft Draft(string title, DateTime start, DateTime end, bool allDay, Recurrence? rec) => new()
     {
@@ -766,12 +821,22 @@ internal sealed class EventEditorWindow : FeatherWindow
         _saving = true;
         IsEnabled = false;
         var g = _google!;
+        var twin = _host.TwinOf(g); // 고치기 전에 찾아 둠 (고치면 날짜가 바뀔 수 있음)
         SaveAnnotation(g.Key, title, start, note);
         if (g.CanEdit)
         {
             bool includeRec = g.RecurringEventId == null && (U.Selected<string>(_repeat) ?? "none") != "none";
             try { await _host.Google.UpdateAsync(g, Draft(title, start, end, allDay, rec), includeRec, CancellationToken.None); }
             catch (Exception ex) { Diagnostics.Log("google update: " + ex.Message); }
+            // '구글+네이버'로 묶인 다른 쪽도 같이 (형광펜·메모·마감 포함)
+            if (twin is { CanEdit: true })
+            {
+                SaveAnnotation(twin.Key, title, start, note);
+                var d2 = Draft(title, start, end, allDay, rec);
+                d2.ColorId = null;
+                try { await _host.Google.UpdateAsync(twin, d2, includeRec, CancellationToken.None); }
+                catch (Exception ex) { Diagnostics.Log("twin update: " + ex.Message); }
+            }
         }
         Done(start);
     }
@@ -781,8 +846,8 @@ internal sealed class EventEditorWindow : FeatherWindow
         int bar = target.IndexOf('|');
         var account = target[..bar];
         var calId = target[(bar + 1)..];
-        _host.Settings.LastEventTarget = "g:" + target;
-        _host.SaveSettings();
+        var svc = NaverEvents.IsNaver(account) ? "네이버" : "구글";
+        _host.RememberTarget(svc == "네이버" ? AppHost.DestNaver : AppHost.DestGoogle, "g:" + target);
         _saving = true;
         IsEnabled = false;
         try
@@ -790,15 +855,35 @@ internal sealed class EventEditorWindow : FeatherWindow
             var created = await _host.Google.CreateAsync(account, calId, Draft(title, start, end, allDay, rec), CancellationToken.None);
             // 아직 못 올렸어도(인터넷 없음) 임시 키에 달아 두면, 올라갈 때 새 키로 옮겨 붙음
             if (created != null) SaveAnnotation(created.Key, title, start, note);
-            if (created?.Pending == true) _host.Toast("구글 캘린더에 올릴 준비가 됐어요", "인터넷이 연결되면 바로 올라가요", null);
+            if (created?.Pending == true) _host.Toast($"{svc} 캘린더에 올릴 준비가 됐어요", "인터넷이 연결되면 바로 올라가요", null);
         }
         catch (Exception ex)
         {
             _saving = false;
             IsEnabled = true;
-            Ask.Info(this, "구글에 넣지 못했어요", ex.Message, Emo.Warn);
+            Ask.Info(this, $"{svc} 캘린더에 넣지 못했어요", ex.Message, Emo.Warn);
             return;
         }
+        Done(start);
+    }
+
+    /// <summary>구글과 네이버에 함께 넣고 묶음</summary>
+    private async void SaveBoth(string googleTarget, string naverTarget, string title, DateTime start, DateTime end, bool allDay, Recurrence? rec, string note)
+    {
+        _host.RememberTarget(AppHost.DestBoth, googleTarget);
+        _host.RememberTarget(AppHost.DestBoth, naverTarget);
+        _saving = true;
+        IsEnabled = false;
+        var d = Draft(title, start, end, allDay, rec);
+        d.ColorId = null;
+        var (g, n) = await _host.CreateBothAsync(googleTarget, naverTarget, d, _highlight, note, _deadline);
+        if (g == null && n == null)
+        {
+            _saving = false;
+            IsEnabled = true;
+            return;
+        }
+        if (g?.Pending == true || n?.Pending == true) _host.Toast("구글·네이버 캘린더에 올릴 준비가 됐어요", "인터넷이 연결되면 바로 올라가요", null);
         Done(start);
     }
 
@@ -807,9 +892,10 @@ internal sealed class EventEditorWindow : FeatherWindow
     {
         var local = _local!;
         bool series = local.Recurrence is { IsNone: false };
-        if (!Ask.Confirm(this, Emo.Calendar, "구글 캘린더로 옮길까요?",
-                series ? "반복 일정 전체가 구글 캘린더로 옮겨지고, 휴대폰 등 다른 곳의 구글 캘린더에도 보여요. 깃털에만 있던 것은 휴지통으로 가요."
-                       : "구글 캘린더에 들어가고, 휴대폰 등 다른 곳의 구글 캘린더에도 보여요. 깃털에만 있던 것은 휴지통으로 가요.",
+        var svc = NaverEvents.IsNaver(target[..target.IndexOf('|')]) ? "네이버" : "구글";
+        if (!Ask.Confirm(this, Emo.Calendar, $"{svc} 캘린더로 옮길까요?",
+                series ? $"반복 일정 전체가 {svc} 캘린더로 옮겨지고, 휴대폰 등 다른 곳의 {svc} 캘린더에도 보여요. 깃털에만 있던 것은 휴지통으로 가요."
+                       : $"{svc} 캘린더에 들어가고, 휴대폰 등 다른 곳의 {svc} 캘린더에도 보여요. 깃털에만 있던 것은 휴지통으로 가요.",
                 "옮기기")) return;
         Recurrence? rec = null;
         if (series)
@@ -829,8 +915,7 @@ internal sealed class EventEditorWindow : FeatherWindow
         }
         else rec = BuildRecurrence(DateOnly.FromDateTime(start));
         int bar = target.IndexOf('|');
-        _host.Settings.LastEventTarget = "g:" + target;
-        _host.SaveSettings();
+        _host.RememberTarget(svc == "네이버" ? AppHost.DestNaver : AppHost.DestGoogle, "g:" + target);
         _saving = true;
         IsEnabled = false;
         try
@@ -839,18 +924,18 @@ internal sealed class EventEditorWindow : FeatherWindow
             // 깃털 종일 일정의 '며칠 전 오전 9시' 알림을 구글 방식(0시 기준 몇 분 전)으로
             draft.Reminders = GoogleReminders.FromLocal(draft.Reminders, allDay);
             var created = await _host.Google.CreateAsync(target[..bar], target[(bar + 1)..], draft, CancellationToken.None);
-            if (created == null) throw new InvalidOperationException("구글 캘린더에 넣지 못했어요");
+            if (created == null) throw new InvalidOperationException($"{svc} 캘린더에 넣지 못했어요");
             SaveAnnotation(created.Key, title, start, note);
             // 구글이 받아 줬거나(또는 인터넷이 돌아오면 올라갈 준비가 됐으면) 깃털 쪽은 휴지통으로 — 되살릴 수 있음
             _host.Store.Delete(local.Id);
-            _host.Toast(created.Pending ? "구글 캘린더로 옮길 준비가 됐어요" : "구글 캘린더로 옮겼어요",
-                created.Pending ? "인터넷이 연결되면 바로 올라가요" : $"'{title}' — 이제 구글 캘린더와 함께 맞춰져요", null);
+            _host.Toast(created.Pending ? $"{svc} 캘린더로 옮길 준비가 됐어요" : $"{svc} 캘린더로 옮겼어요",
+                created.Pending ? "인터넷이 연결되면 바로 올라가요" : $"'{title}' — 이제 {svc} 캘린더와 함께 맞춰져요", null);
         }
         catch (Exception ex)
         {
             _saving = false;
             IsEnabled = true;
-            Ask.Info(this, "구글 캘린더로 옮기지 못했어요", ex.Message, Emo.Warn);
+            Ask.Info(this, $"{svc} 캘린더로 옮기지 못했어요", ex.Message, Emo.Warn);
             return;
         }
         Done(start);
@@ -869,8 +954,12 @@ internal sealed class EventEditorWindow : FeatherWindow
     }
 
     /// <summary>할 일 창에서 넘겨받을 때 쓰는 빈 일정 내용 (그 창이 채움)</summary>
-    internal static Draft HandoffDraft(AppHost host, string title, DateOnly date, TimeOnly? time, string? repeat, bool deadline, string? note, string? target = null)
+    internal static Draft HandoffDraft(AppHost host, string title, DateOnly date, TimeOnly? time, string? repeat, bool deadline, string? note,
+        string? target = null, string? dest = null, string? target2 = null)
     {
+        var dd = dest ?? (target == null ? host.DefaultDestination() : null);
+        target ??= host.DefaultTargetOf(dd == AppHost.DestBoth ? AppHost.DestGoogle : dd ?? AppHost.DestLocal);
+        if (dd == AppHost.DestBoth) target2 ??= host.DefaultTargetOf(AppHost.DestNaver);
         var st = time ?? new TimeOnly(9, 0);
         var et = st.AddHours(1) < st ? new TimeOnly(23, 59) : st.AddHours(1);
         return new Draft
@@ -879,7 +968,9 @@ internal sealed class EventEditorWindow : FeatherWindow
             Fields = new Dictionary<string, string?>
             {
                 ["title"] = title,
-                ["target"] = target ?? host.DefaultEventTarget(),
+                ["target"] = target,
+                ["dest"] = dd,
+                ["target2"] = target2,
                 ["allDay"] = time == null ? "1" : "0",
                 ["sd"] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                 ["st"] = st.ToString("HH:mm"),
@@ -903,12 +994,17 @@ internal sealed class EventEditorWindow : FeatherWindow
         if (_google != null)
         {
             if (!_google.CanEdit) { Ask.Info(this, "지울 수 없어요", "읽기만 할 수 있는 달력이에요", Emo.Lock); return; }
-            if (!Ask.Confirm(this, Emo.Trash, $"'{_google.Summary}' 일정을 지울까요?", "구글 캘린더에서 지워져요. 구글 휴지통에서 30일 안에 되살릴 수 있어요.", "지우기", true)) return;
+            var twin = _host.TwinOf(_google);
+            var where = twin != null ? "구글·네이버 캘린더 양쪽에서 지워져요." : _svc == "네이버" ? "네이버 캘린더에서 지워져요." : "구글 캘린더에서 지워져요. 구글 휴지통에서 30일 안에 되살릴 수 있어요.";
+            if (!Ask.Confirm(this, Emo.Trash, $"'{_google.Summary}' 일정을 지울까요?", where, "지우기", true)) return;
             _keeper.Finish();
-            try { await _host.Google.DeleteAsync(_google, CancellationToken.None); }
-            catch (Exception ex) { Diagnostics.Log("google delete: " + ex.Message); }
-            var an = _host.Store.Get<AnnotationItem>(AnnotationItem.IdFor(_google.Key));
-            if (an != null) _host.Store.Delete(an.Id);
+            foreach (var ev in twin is { CanEdit: true } ? new[] { _google, twin } : new[] { _google })
+            {
+                try { await _host.Google.DeleteAsync(ev, CancellationToken.None); }
+                catch (Exception ex) { Diagnostics.Log("google delete: " + ex.Message); }
+                var an = _host.Store.Get<AnnotationItem>(AnnotationItem.IdFor(ev.Key));
+                if (an != null) _host.Store.Delete(an.Id);
+            }
             Close();
             return;
         }

@@ -29,6 +29,11 @@ public sealed class GoogleEvent
     public bool CanEdit { get; set; }
     /// <summary>아직 구글에 올리지 못한 일정</summary>
     public bool Pending { get; set; }
+    /// <summary>네이버(CalDAV) 일정 파일 주소·표시 — 고치거나 지울 때 씀</summary>
+    public string? Href { get; set; }
+    public string? ETag { get; set; }
+    /// <summary>네이버 반복 일정에서 펼친 한 건의 원래 날짜</summary>
+    public DateOnly? OriginalDate { get; set; }
 
     public string Key => $"{Account}|{CalendarId}|{EventId}";
     public string CalendarKey => $"{Account}|{CalendarId}";
@@ -111,7 +116,6 @@ public sealed class GoogleEventDraft
     }
 }
 
-/// <summary>깃털 반복 규칙 → 구글 RRULE (음력 반복은 구글이 지원하지 않음)</summary>
 /// <summary>알림 시각을 구글 방식으로</summary>
 public static class GoogleReminders
 {
@@ -134,6 +138,7 @@ public static class GoogleReminders
     }
 }
 
+/// <summary>깃털 반복 규칙 → 구글 RRULE (음력 반복은 구글이 지원하지 않음)</summary>
 public static class GoogleRrule
 {
     private static readonly string[] Dow = { "SU", "MO", "TU", "WE", "TH", "FR", "SA" };

@@ -54,7 +54,11 @@ internal sealed class AppHost
             if (e.Source != ChangeSource.Remote) Sync.Trigger(3000);
         };
         Google.Changed += () => Dispatcher.BeginInvoke(new Action(ScheduleRefresh));
-        Google.Problem += msg => Dispatcher.BeginInvoke(new Action(() => Toast("구글 캘린더 문제", msg, () => OpenSettings("google"))));
+        Google.Problem += msg => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            bool naver = msg.Contains("@naver.com", StringComparison.Ordinal) || msg.Contains("네이버", StringComparison.Ordinal);
+            Toast(naver ? "네이버 캘린더 문제" : "구글 캘린더 문제", msg, () => OpenSettings(naver ? "naver" : "google"));
+        }));
         // 구글이 새 일정을 받지 않으면 내용을 잃지 않게 '내 일정'으로 보관
         Google.InsertRejected += (draft, msg) => Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -72,14 +76,23 @@ internal sealed class AppHost
         // 인터넷이 없을 때 넣은 구글 일정이 올라가면, 달아 둔 형광펜·메모·마감을 새 키로 옮김
         Google.KeyReplaced += (oldKey, newKey) => Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (Store.Get<AnnotationItem>(AnnotationItem.IdFor(oldKey)) is not AnnotationItem a) return;
-            var moved = new AnnotationItem
+            if (Store.Get<AnnotationItem>(AnnotationItem.IdFor(oldKey)) is AnnotationItem a)
             {
-                Id = AnnotationItem.IdFor(newKey), GoogleKey = newKey, Highlight = a.Highlight, Note = a.Note,
-                IsDeadline = a.IsDeadline, CachedTitle = a.CachedTitle, CachedDate = a.CachedDate,
-            };
-            Store.Save(moved);
-            Store.Delete(a.Id);
+                var moved = new AnnotationItem
+                {
+                    Id = AnnotationItem.IdFor(newKey), GoogleKey = newKey, Highlight = a.Highlight, Note = a.Note,
+                    IsDeadline = a.IsDeadline, CachedTitle = a.CachedTitle, CachedDate = a.CachedDate, TwinKey = a.TwinKey,
+                };
+                Store.Save(moved);
+                Store.Delete(a.Id);
+            }
+            // '구글+네이버'로 묶인 다른 쪽이 옛 키를 가리키고 있으면 새 키로
+            foreach (var t in Store.Live<AnnotationItem>().Where(x => x.TwinKey == oldKey).ToList())
+            {
+                var c = (AnnotationItem)t.Clone();
+                c.TwinKey = newKey;
+                Store.Save(c);
+            }
         }));
 
         // 1분마다: 날짜가 바뀌었는지, 발표 중인지, 구글 일정 새로 고침(5분)
@@ -457,46 +470,200 @@ internal sealed class AppHost
 
     // ───────────────────────── 자료 바꾸기 ─────────────────────────
 
-    /// <summary>
-    /// 새 일정을 넣을 기본 자리 — 구글이 연결돼 있으면 구글 캘린더(지난번에 고른 구글 달력, 없으면 기본 달력)가 먼저,
-    /// 연결이 없으면 지난번 분류
-    /// </summary>
-    public string DefaultEventTarget()
+    // ───────────── 넣을 곳: 내 할 일 · 구글 · 네이버 · 구글+네이버 ─────────────
+
+    public const string DestTodo = "todo", DestGoogle = "google", DestNaver = "naver", DestBoth = "both", DestLocal = "local";
+
+    /// <summary>쓸 수 있는 달력 (naver: true면 네이버, false면 구글)</summary>
+    public List<(GoogleAccountInfo Account, GoogleCalendarInfo Calendar)> WritableOf(bool naver) =>
+        Google.WritableCalendars().Where(x => x.Account.IsNaver == naver && !x.Account.NeedsReconnect && !x.Calendar.IsHolidayCalendar).ToList();
+
+    public bool HasGoogleCalendar => WritableOf(false).Count > 0;
+    public bool HasNaverCalendar => WritableOf(true).Count > 0;
+
+    /// <summary>넣을 곳 단추들 (연결된 곳만)</summary>
+    public List<(string Key, string Emoji, string Label, string Tip)> Destinations(bool includeTodo = true)
     {
-        var cals = Google.WritableCalendars().Where(x => !x.Account.NeedsReconnect && !x.Calendar.IsHolidayCalendar).ToList();
-        if (cals.Count > 0)
+        var l = new List<(string, string, string, string)>();
+        if (includeTodo) l.Add((DestTodo, Emo.Check, "내 할 일", "구글·네이버에 올리지 않고 깃털의 할 일로 넣어요 (체크해서 끝내는 할 일)"));
+        bool g = HasGoogleCalendar, n = HasNaverCalendar;
+        if (g) l.Add((DestGoogle, Emo.Calendar, "구글", "구글 캘린더에 넣어요 — 휴대폰 등 다른 곳의 구글 캘린더와 함께 맞춰져요"));
+        if (n) l.Add((DestNaver, Emo.Spiral, "네이버", "네이버 캘린더에 넣어요 — 네이버 캘린더 앱·웹과 함께 맞춰져요"));
+        if (g && n) l.Add((DestBoth, Emo.Link, "구글+네이버", "두 캘린더에 함께 넣고 묶어 둬요 — 여기서 고치거나 지우면 양쪽이 같이 바뀌어요"));
+        if (!g && !n) l.Add((DestLocal, Emo.Calendar, "일정", "이 달력에 일정으로 넣어요 (깃털에만)"));
+        return l;
+    }
+
+    /// <summary>새 일정을 넣을 기본 자리 — 지난번에 고른 곳, 없으면 구글 → 네이버 → 깃털 순</summary>
+    public string DefaultDestination()
+    {
+        var avail = Destinations(false).Select(d => d.Key).ToList();
+        var last = Settings.LastDestination;
+        return last != null && avail.Contains(last) ? last : avail[0];
+    }
+
+    /// <summary>넣을 곳 종류별 달력 목록 (local이면 깃털 분류)</summary>
+    public List<Ui.Opt> TargetsOf(string dest)
+    {
+        var list = new List<Ui.Opt>();
+        if (dest is DestGoogle or DestNaver)
         {
-            var last = Settings.LastEventTarget;
-            if (last != null && last.StartsWith("g:") && cals.Any(x => last == $"g:{x.Account.Email}|{x.Calendar.Id}")) return last;
-            var pick = cals.FirstOrDefault(x => x.Calendar.Primary);
-            if (pick.Calendar == null) pick = cals[0];
-            return $"g:{pick.Account.Email}|{pick.Calendar.Id}";
+            bool naver = dest == DestNaver;
+            var cals = WritableOf(naver);
+            bool many = cals.Select(x => x.Account.Email).Distinct().Count() > 1;
+            foreach (var (acc, cal) in cals)
+                list.Add(new Ui.Opt
+                {
+                    Label = many ? $"{cal.Name} ({FeatherCalendar.Core.Naver.NaverEvents.Display(acc.Email)})" : cal.Name,
+                    Value = $"g:{acc.Email}|{cal.Id}", Dot = Theme.Brush(cal.Color),
+                });
+            return list;
+        }
+        foreach (var c in Store.Live<CategoryItem>().OrderBy(c => c.Order))
+            list.Add(new Ui.Opt { Label = c.Name, Value = "cat:" + c.Id, Dot = Theme.Brush(c.Color) });
+        if (list.Count == 0) list.Add(new Ui.Opt { Label = "개인", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
+        return list;
+    }
+
+    /// <summary>넣을 곳 종류별 기본 달력 — 지난번 고른 달력, 없으면 기본 달력</summary>
+    public string DefaultTargetOf(string dest)
+    {
+        if (dest is DestGoogle or DestNaver)
+        {
+            var cals = WritableOf(dest == DestNaver);
+            if (cals.Count > 0)
+            {
+                var last = dest == DestNaver ? Settings.LastNaverTarget : Settings.LastEventTarget;
+                if (last != null && cals.Any(x => last == $"g:{x.Account.Email}|{x.Calendar.Id}")) return last;
+                var pick = cals.FirstOrDefault(x => x.Calendar.Primary);
+                if (pick.Calendar == null) pick = cals[0];
+                return $"g:{pick.Account.Email}|{pick.Calendar.Id}";
+            }
         }
         var local = Settings.LastEventTarget;
         return local != null && local.StartsWith("cat:") ? local : "cat:" + Settings.DefaultCategoryId;
     }
 
-    /// <summary>넣을 곳 목록: 구글 달력 먼저, 그 뒤에 '깃털에만'(구글에 안 올리는 내 분류)</summary>
-    public List<Ui.Opt> EventTargets(bool includeGoogle = true, string googleSuffix = "구글 캘린더")
+    /// <summary>고른 달력을 다음에도 먼저 골라 두게 기억</summary>
+    public void RememberTarget(string dest, string? target)
+    {
+        if (dest != DestTodo) Settings.LastDestination = dest;
+        if (target != null && target.StartsWith("g:"))
+        {
+            if (FeatherCalendar.Core.Naver.NaverEvents.IsNaver(target[2..])) Settings.LastNaverTarget = target;
+            else Settings.LastEventTarget = target;
+        }
+        SaveSettings();
+    }
+
+    /// <summary>예전 호출용: 기본 넣을 곳의 달력 (구글+네이버면 구글 쪽)</summary>
+    public string DefaultEventTarget()
+    {
+        var d = DefaultDestination();
+        return DefaultTargetOf(d == DestBoth ? DestGoogle : d);
+    }
+
+    /// <summary>넣을 곳 목록: 구글·네이버 달력 먼저, 그 뒤에 '깃털에만'(어디에도 안 올리는 내 분류)</summary>
+    public List<Ui.Opt> EventTargets(bool includeGoogle = true, string googleSuffix = "구글 캘린더", string naverSuffix = "네이버 캘린더")
     {
         var list = new List<Ui.Opt>();
         if (includeGoogle)
             foreach (var (acc, cal) in Google.WritableCalendars().Where(x => !x.Calendar.IsHolidayCalendar))
+            {
+                var suffix = acc.IsNaver ? naverSuffix : googleSuffix;
+                bool many = Google.Accounts.Count(a => a.IsNaver == acc.IsNaver) > 1;
                 list.Add(new Ui.Opt
                 {
-                    Label = Google.Accounts.Count > 1 ? $"{cal.Name} · {googleSuffix} ({acc.Email})" : $"{cal.Name} · {googleSuffix}",
+                    Label = many ? $"{cal.Name} · {suffix} ({FeatherCalendar.Core.Naver.NaverEvents.Display(acc.Email)})" : $"{cal.Name} · {suffix}",
                     Value = $"g:{acc.Email}|{cal.Id}", Dot = Theme.Brush(cal.Color),
                 });
+            }
         foreach (var c in Store.Live<CategoryItem>().OrderBy(c => c.Order))
             list.Add(new Ui.Opt { Label = $"{c.Name} · 깃털에만", Value = "cat:" + c.Id, Dot = Theme.Brush(c.Color) });
         if (list.Count == 0) list.Add(new Ui.Opt { Label = "개인 · 깃털에만", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
         return list;
     }
 
-    /// <summary>일정이 어디 것인지 (구글 캘린더 · 달력 이름 / 분류 · 깃털에만)</summary>
+    /// <summary>일정이 어디 것인지 (구글 캘린더 · 네이버 캘린더 · 구글+네이버 · 깃털에만)</summary>
     public string SourceLabel(EventEntry e) =>
-        e.Source == EntrySource.Google ? $"구글 캘린더 · {e.CalendarName}{(e.Pending ? " (올리는 중)" : "")}"
+        e.Source == EntrySource.Google
+            ? $"{(e.Twin ? "구글+네이버 캘린더" : e.Naver ? "네이버 캘린더" : "구글 캘린더")} · {e.CalendarName}{(e.Pending ? " (올리는 중)" : "")}"
         : Google.HasAccounts ? $"{e.CalendarName} · 깃털에만" : e.CalendarName ?? "내 일정";
+
+    // ───────────── 구글+네이버 묶음 ─────────────
+
+    private static (string Account, string Calendar) SplitTarget(string target)
+    {
+        var t = target.StartsWith("g:") ? target[2..] : target;
+        int bar = t.IndexOf('|');
+        return (t[..bar], t[(bar + 1)..]);
+    }
+
+    /// <summary>형광펜·메모·마감·묶음을 일정 키에 달아 둠 (모두 비고 묶음도 없으면 지움)</summary>
+    public void SaveAnnotation(string key, string? highlight, string? note, bool deadline, string title, DateOnly date, string? twinKey = null, bool keepTwin = true)
+    {
+        var id = AnnotationItem.IdFor(key);
+        var existing = Store.Get<AnnotationItem>(id);
+        var twin = twinKey ?? (keepTwin ? existing?.TwinKey : null);
+        bool want = highlight != null || !string.IsNullOrWhiteSpace(note) || deadline || twin != null;
+        if (!want)
+        {
+            if (existing != null) Store.Delete(id);
+            return;
+        }
+        var a = existing != null ? (AnnotationItem)existing.Clone() : new AnnotationItem { Id = id, GoogleKey = key };
+        a.Highlight = highlight;
+        a.Note = string.IsNullOrWhiteSpace(note) ? null : note;
+        a.IsDeadline = deadline;
+        a.TwinKey = twin;
+        a.CachedTitle = title;
+        a.CachedDate = date;
+        Store.Save(a);
+    }
+
+    /// <summary>
+    /// 구글과 네이버에 함께 넣고 서로 묶음 (형광펜·메모·마감도 양쪽에). 한쪽만 들어가면 그쪽만 남기고 알려 줌
+    /// </summary>
+    public async Task<(GoogleEvent? G, GoogleEvent? N)> CreateBothAsync(string googleTarget, string naverTarget, GoogleEventDraft draft,
+        string? highlight, string? note, bool deadline)
+    {
+        var (ga, gc) = SplitTarget(googleTarget);
+        var (na, nc) = SplitTarget(naverTarget);
+        GoogleEvent? g = null, n = null;
+        string? fail = null;
+        try { g = await Google.CreateAsync(ga, gc, draft, CancellationToken.None); } catch (Exception ex) { fail = "구글: " + ex.Message; }
+        try { n = await Google.CreateAsync(na, nc, draft, CancellationToken.None); } catch (Exception ex) { fail = (fail != null ? fail + " / " : "") + "네이버: " + ex.Message; }
+        var date = DateOnly.FromDateTime(draft.Start);
+        if (g != null) SaveAnnotation(g.Key, highlight, note, deadline, draft.Summary, date, n?.Key, keepTwin: false);
+        if (n != null) SaveAnnotation(n.Key, highlight, note, deadline, draft.Summary, date, g?.Key, keepTwin: false);
+        if (fail != null) Toast(g == null && n == null ? "일정을 넣지 못했어요" : "한쪽에만 들어갔어요", fail, null);
+        return (g, n);
+    }
+
+    /// <summary>반복 중 한 건의 원래 날짜 (네이버는 들고 있고, 구글은 일정 아이디 끝의 날짜)</summary>
+    public static DateOnly OccurrenceDay(GoogleEvent e)
+    {
+        if (e.OriginalDate is DateOnly d) return d;
+        if (e.RecurringEventId != null && e.EventId.Length >= e.RecurringEventId.Length + 9
+            && DateOnly.TryParseExact(e.EventId.Substring(e.RecurringEventId.Length + 1, 8), "yyyyMMdd", out var g)) return g;
+        return e.StartDate;
+    }
+
+    /// <summary>묶인 다른 쪽 일정 (반복 중 한 건이면 같은 날 것)</summary>
+    public GoogleEvent? TwinOf(GoogleEvent e)
+    {
+        if (Store.Get<AnnotationItem>(AnnotationItem.IdFor(e.Key))?.TwinKey is string tk && Google.Find(tk) is GoogleEvent t) return t;
+        if (e.RecurringEventId == null) return null;
+        var masterKey = $"{e.CalendarKey}|{e.RecurringEventId}";
+        if (Store.Get<AnnotationItem>(AnnotationItem.IdFor(masterKey))?.TwinKey is not string mk) return null;
+        int last = mk.LastIndexOf('|');
+        if (last < 0) return null;
+        var twinCal = mk[..last];
+        var twinMaster = mk[(last + 1)..];
+        var day = OccurrenceDay(e);
+        return Google.AllCached().FirstOrDefault(x => x.CalendarKey == twinCal && x.RecurringEventId == twinMaster && OccurrenceDay(x) == day)
+               ?? Google.Find(mk);
+    }
 
     /// <summary>깃털에만 있는(구글에 없는) 일정 — 음력 반복은 구글에 넣을 수 없어 뺌</summary>
     public List<EventItem> LocalOnlyEvents() =>
@@ -542,8 +709,7 @@ internal sealed class AppHost
             }
             progress?.Invoke(moved + failed, list.Count);
         }
-        Settings.LastEventTarget = target;
-        SaveSettings();
+        RememberTarget(FeatherCalendar.Core.Naver.NaverEvents.IsNaver(t[..bar]) ? DestNaver : DestGoogle, target);
         return (moved, failed);
     }
 

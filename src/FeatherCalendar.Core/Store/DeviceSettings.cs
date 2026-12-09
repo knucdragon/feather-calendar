@@ -33,8 +33,13 @@ public sealed class GoogleCalendarInfo
 
 public sealed class GoogleAccountInfo
 {
+    /// <summary>구글은 메일 주소, 네이버는 'naver:아이디'</summary>
     public string Email { get; set; } = "";
-    /// <summary>DPAPI로 암호화한 갱신 토큰</summary>
+    /// <summary>google · naver</summary>
+    public string Provider { get; set; } = "google";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsNaver => Provider == "naver";
+    /// <summary>DPAPI로 암호화한 갱신 토큰 (네이버는 애플리케이션 비밀번호)</summary>
     public string RefreshTokenProtected { get; set; } = "";
     public List<GoogleCalendarInfo> Calendars { get; set; } = new();
     public bool NeedsReconnect { get; set; }
@@ -93,6 +98,10 @@ public sealed class DeviceSettings
     public bool ShowUncategorized { get; set; } = true;
     /// <summary>마지막으로 일정을 넣은 곳 ("cat:분류" 또는 "g:계정|달력")</summary>
     public string? LastEventTarget { get; set; }
+    /// <summary>지난번 고른 네이버 달력 ("g:naver:아이디|달력 주소")</summary>
+    public string? LastNaverTarget { get; set; }
+    /// <summary>지난번 고른 넣을 곳 (google · naver · both · local)</summary>
+    public string? LastDestination { get; set; }
     /// <summary>빠른 입력 기본 저장 곳 (비면 LastEventTarget)</summary>
     public string? QuickAddTarget { get; set; }
 

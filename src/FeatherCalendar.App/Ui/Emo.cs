@@ -18,7 +18,8 @@ internal static class Emo
         Pencil = "pencil", Floppy = "floppy", Lock = "lock", Sparkles = "sparkles", Desktop = "desktop", Eye = "eye", Dividers = "dividers",
         Sync = "sync", Bulb = "bulb", Hourglass = "hourglass", Pushpin = "pushpin", Label = "label", Feather = "feather", Wave = "wave",
         Link = "link", Plus = "plus", Phone = "phone", Key = "key", Speech = "speech", Coffee = "coffee", Return = "return", Star = "star",
-        Inbox = "inbox", Seedling = "seedling", Laptop = "laptop", House = "house", Tada = "party";
+        Inbox = "inbox", Seedling = "seedling", Laptop = "laptop", House = "house", Tada = "party",
+        Point = "point", Clipboard = "clipboard", Shield = "shield", Mouse = "mouse", LockKey = "lockkey";
 
     // 깃털이 (res/mascot/{이름}.png)
     public const string MascotHappy = "m-happy", MascotSleepy = "m-sleepy", MascotCheer = "m-cheer", MascotSearch = "m-search", MascotShy = "m-shy";

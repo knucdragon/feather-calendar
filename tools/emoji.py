@@ -9,6 +9,7 @@ M = {
  "eye":"👁️","dividers":"🗂️","sync":"🔄","bulb":"💡","hourglass":"⏳","pushpin":"📌","label":"🏷️","feather":"🪶","wave":"👋",
  "link":"🔗","plus":"➕","phone":"📱","key":"🔑","speech":"💬","coffee":"☕","return":"↩️","star":"⭐","inbox":"📥",
  "seedling":"🌱","laptop":"💻","house":"🏠",
+ "point":"👆","clipboard":"📋","shield":"🛡️","mouse":"🖱️","lockkey":"🔐",
 }
 S = 72
 f = ImageFont.truetype(font_path, 109)

@@ -93,15 +93,14 @@ internal sealed class TodoEditorWindow : FeatherWindow
         (var th, _title) = U.Input(item?.Title ?? title ?? "", deadline ? "무엇이 마감인가요?" : "무엇을 할까요?", "TitleBox");
         root.Children.Add(th);
 
-        // ── 어디에 넣을까요: 구글 캘린더(일정) / 내 할 일
+        // ── 어디에 넣을까요: 내 할 일 · 구글 · 네이버 · 구글+네이버 (고르면 일정 창으로 바뀜)
         if (item == null)
         {
-            bool googleOn = host.Google.WritableCalendars().Any();
-            var dest = U.Segmented(new (string, string, string?)[]
+            var dests = host.Destinations(includeTodo: true);
+            var dest = U.Segmented(dests.Select(d => (d.Emoji, d.Label, (string?)d.Tip)).ToList(), 0, i =>
             {
-                (Emo.Calendar, googleOn ? "구글 캘린더에 넣기" : "일정으로 넣기", googleOn ? "일정으로 바꿔 구글 캘린더에 넣어요 (휴대폰 등 다른 곳의 구글 캘린더와 함께 맞춰져요)" : "할 일 대신 일정으로 넣어요"),
-                (Emo.Check, "내 할 일로 넣기", "구글에는 올리지 않고 깃털의 할 일로 넣어요 (체크해서 끝내는 할 일)"),
-            }, 1, i => { if (i == 0) SwitchToEvent(); });
+                if (dests[i].Key != AppHost.DestTodo) SwitchToEvent(dests[i].Key);
+            }, 13);
             dest.Margin = new Thickness(0, 14, 0, 0);
             root.Children.Add(dest);
         }
@@ -223,11 +222,11 @@ internal sealed class TodoEditorWindow : FeatherWindow
     private void UpdateTimeLook() => _time.Opacity = _hasTime.IsChecked == true ? 1 : 0.55;
 
     /// <summary>'구글 캘린더에 넣기' — 쓰던 제목·날짜·시각·반복·마감·메모를 들고 일정 창으로 바꿈</summary>
-    private void SwitchToEvent()
+    private void SwitchToEvent(string dest)
     {
         var date = _hasDate.IsChecked == true ? _date.Value : DateOnly.FromDateTime(DateTime.Today);
         TimeOnly? time = _hasTime.IsChecked == true ? EventEditorWindow.ParseTime(_time.Text) : null;
-        var d = EventEditorWindow.HandoffDraft(_host, _title.Text, date, time, U.Selected<string>(_repeat), _deadline, _note.GetMarkup());
+        var d = EventEditorWindow.HandoffDraft(_host, _title.Text, date, time, U.Selected<string>(_repeat), _deadline, _note.GetMarkup(), dest: dest);
         _keeper.Finish();
         EventEditorWindow.ShowHandoff(_host, d, this);
         Close();

@@ -13,11 +13,17 @@ internal sealed class SettingsWindow : FeatherWindow
     private readonly ScrollViewer _page = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
     private static readonly (string Key, string Emoji, string Label)[] Pages =
     {
-        ("view", Emo.Desktop, "화면"), ("google", Emo.Calendar, "구글 캘린더"), ("sync", Emo.Cloud, "기기 동기화"), ("scope", Emo.Eye, "보기 범위·분류"),
+        ("view", Emo.Desktop, "화면"), ("google", Emo.Calendar, "구글 캘린더"), ("naver", Emo.Spiral, "네이버 캘린더"), ("sync", Emo.Cloud, "기기 동기화"), ("scope", Emo.Eye, "보기 범위·분류"),
         ("alarm", Emo.Bell, "알림·마감"), ("privacy", Emo.Monkey, "가림 모드·단축키"), ("ai", Emo.Sparkles, "AI 문장 입력"), ("data", Emo.Dividers, "자료·정보"),
     };
 
     private DeviceSettings S => _host.Settings;
+
+    /// <summary>설정 창이 그 쪽을 보고 있으면 다시 그림 (다른 창에서 연결했을 때)</summary>
+    public static void RefreshIfShowing(string page)
+    {
+        if (_open != null && _open._current == page) _open.Render(page);
+    }
 
     public static void Open(AppHost host, string? page)
     {
@@ -122,6 +128,7 @@ internal sealed class SettingsWindow : FeatherWindow
         {
             case "view": PageView(p); break;
             case "google": PageGoogle(p); break;
+            case "naver": PageNaver(p); break;
             case "sync": PageSync(p); break;
             case "scope": PageScope(p); break;
             case "alarm": PageAlarm(p); break;
@@ -231,86 +238,12 @@ internal sealed class SettingsWindow : FeatherWindow
                 U.Sub("이 설치본에는 구글 연결 키(데스크톱 앱용 OAuth 클라이언트)가 들어 있지 않아요. 아래에 넣으면 바로 쓸 수 있어요."),
                 KeyFields()));
         }
-        foreach (var acc in _host.Google.Accounts.ToList())
-        {
-            var a = acc;
-            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var buttons = U.H(
-                U.Btn("새로 고침", async () => { await Guard(() => _host.Google.RefreshCalendarsAsync(a, CancellationToken.None)); Render("google"); }, "GhostPill", "달력 목록 새로 고침"),
-                U.Btn(a.NeedsReconnect ? "다시 연결" : "연결 끊기", async () =>
-                {
-                    if (a.NeedsReconnect) { await Connect(a.Email); return; }
-                    if (!Ask.Confirm(this, Emo.Link, $"{a.Email} 연결을 끊을까요?", "구글 캘린더 일정은 구글에 그대로 남아요.", "끊기", true)) return;
-                    await _host.Google.DisconnectAsync(a.Email);
-                    _host.RefreshAll();
-                    Render("google");
-                }, a.NeedsReconnect ? "PrimaryPill" : "Pill"));
-            DockPanel.SetDock(buttons, Dock.Right);
-            head.Children.Add(buttons);
-            var who = U.V(U.T(a.Email, 14.5, FontWeights.SemiBold), U.Sub(a.NeedsReconnect ? "연결이 만료됐어요 — [다시 연결]을 눌러 주세요" : "연결됨", 12));
-            if (a.NeedsReconnect && who.Children[1] is TextBlock wt) wt.Foreground = Theme.Brush(Theme.Warn);
-            head.Children.Add(who);
-            var box = new StackPanel();
-            box.Children.Add(head);
-            box.Children.Add(U.Sub("이 PC에서 보일 달력 (기기마다 따로 정해요)", 12));
-            foreach (var cal in a.Calendars)
-            {
-                var c = cal;
-                var label = U.H(U.Dot(Theme.Hex(c.Color), 10), U.T(" " + c.Name + (c.Primary ? " (기본)" : ""), 13.5));
-                if (!c.CanWrite || c.IsHolidayCalendar)
-                    label.Children.Add(U.Sub(c.IsHolidayCalendar ? "  공휴일은 달력에 이미 나와요" : "  읽기 전용", 12, false));
-                var sw = new CheckBox { Content = label, IsChecked = c.Visible };
-                U.ApplyStyle(sw, "Switch");
-                sw.Click += (_, _) => { c.Visible = sw.IsChecked == true; Changed(); _host.Google.Invalidate(); _host.EnsureGoogleRange(null); };
-                box.Children.Add(sw);
-            }
-            p.Children.Add(Group(box));
-        }
-        // ── 구글 캘린더와 맞추기: 새 일정 넣을 달력 · 깃털에만 있는 일정 옮기기
-        var gTargets = _host.EventTargets().Where(o => ((string?)o.Value ?? "").StartsWith("g:")).ToList();
-        if (gTargets.Count > 0)
-        {
-            var defTarget = _host.DefaultEventTarget();
-            var pick = U.OptCombo(gTargets, gTargets.Any(o => (string?)o.Value == defTarget) ? defTarget : gTargets[0].Value, "PillCombo");
-            pick.SelectionChanged += (_, _) => { if (U.Val<string>(pick) is string v) { S.LastEventTarget = v; Changed(false); } };
-            var last = _host.Google.LastFetchUtc is DateTime lf ? $"마지막 확인 {lf.ToLocalTime():HH:mm:ss}" : "아직 확인 전";
-            var box = U.V(
-                U.Section(Emo.Sync, "구글 캘린더와 맞추기"),
-                U.Sub($"새 일정은 구글 캘린더에 바로 들어가요. 넣을 때 '내 할 일로 넣기'를 고르면 깃털에만 남아요. · {last}", 12),
-                U.Row("새 일정 넣을 달력", "일정 창·빠른 입력에서 처음 골라져 있는 달력", pick, 230));
-            var local = _host.LocalOnlyEvents();
-            int lunar = _host.Store.Live<EventItem>().Count(e => !GoogleRrule.Supported(e.Recurrence));
-            if (local.Count > 0)
-            {
-                var moveRow = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
-                var moveBtn = U.Btn(Emo.Calendar, "구글 캘린더로 모두 옮기기", async () =>
-                {
-                    var to = U.Val<string>(pick) ?? defTarget;
-                    var calName = (pick.SelectedItem as Opt)?.Label.Split(" · ")[0] ?? "구글 캘린더";
-                    if (!Ask.Confirm(this, Emo.Calendar, $"깃털에만 있는 일정 {local.Count}개를 구글 캘린더로 옮길까요?",
-                            $"'{calName}' 달력에 넣고, 휴대폰 등 다른 곳의 구글 캘린더에도 보여요. 형광펜·메모·마감은 그대로 붙어 있고, 깃털 쪽 것은 휴지통으로 가요(되살릴 수 있어요).",
-                            "옮기기")) return;
-                    IsEnabled = false;
-                    try
-                    {
-                        var (moved, failed) = await _host.MoveLocalEventsToGoogleAsync(to);
-                        _host.Toast($"일정 {moved}개를 구글 캘린더로 옮겼어요",
-                            failed > 0 ? $"{failed}개는 옮기지 못해 깃털에 그대로 뒀어요" : "이제 구글 캘린더와 함께 맞춰져요", null);
-                    }
-                    finally { IsEnabled = true; }
-                    Render("google");
-                }, "PrimaryPill", "깃털에만 있던 일정을 구글 캘린더로 옮겨요", 15);
-                DockPanel.SetDock(moveBtn, Dock.Right);
-                moveRow.Children.Add(moveBtn);
-                moveRow.Children.Add(U.V(U.T($"깃털에만 있는 일정 {local.Count}개", 13.5, FontWeights.Medium),
-                    U.Sub("구글에 올리지 않고 내 기기끼리만 맞추던 일정이에요", 12)));
-                box.Children.Add(moveRow);
-            }
-            if (lunar > 0) box.Children.Add(U.Hint($"음력 반복 일정 {lunar}개는 구글 캘린더가 지원하지 않아 깃털에만 둬요"));
-            p.Children.Add(Group(box));
-        }
+        foreach (var acc in _host.Google.Accounts.Where(a => !a.IsNaver).ToList())
+            p.Children.Add(Group(AccountBox(acc, "google")));
+        TargetGroup(p, AppHost.DestGoogle);
+        BothGroup(p);
 
-        var add = U.Btn(Emo.Plus, _host.Google.HasAccounts ? "구글 계정 더 연결 (회사·개인 등)" : "구글 계정 연결하기", async () => await Connect(null), "PrimaryPill", null, 14);
+        var add = U.Btn(Emo.Plus, _host.Google.Accounts.Any(a => !a.IsNaver) ? "구글 계정 더 연결 (회사·개인 등)" : "구글 계정 연결하기", async () => await Connect(null), "PrimaryPill", null, 14);
         add.HorizontalAlignment = HorizontalAlignment.Left;
         add.IsEnabled = cfg.IsConfigured;
         p.Children.Add(add);
@@ -325,8 +258,163 @@ internal sealed class SettingsWindow : FeatherWindow
             p.Children.Add(toggle);
             p.Children.Add(keys);
         }
+        StatusLines(p);
+    }
+
+    private void StatusLines(StackPanel p)
+    {
         if (_host.Google.LastError != null) p.Children.Add(U.Sub("마지막 문제: " + _host.Google.LastError, 12));
-        if (_host.Google.PendingCount > 0) p.Children.Add(U.Sub($"구글에 아직 못 올린 작업 {_host.Google.PendingCount}개 — 인터넷이 연결되면 올라가요", 12));
+        if (_host.Google.PendingCount > 0) p.Children.Add(U.Sub($"구글·네이버에 아직 못 올린 작업 {_host.Google.PendingCount}개 — 인터넷이 연결되면 올라가요", 12));
+    }
+
+    /// <summary>연결된 계정 하나: 이름·상태·새로 고침·끊기(또는 다시 연결)·이 PC에서 보일 달력</summary>
+    private FrameworkElement AccountBox(GoogleAccountInfo a, string page)
+    {
+        bool naver = a.IsNaver;
+        var name = FeatherCalendar.Core.Naver.NaverEvents.Display(a.Email);
+        var svc = naver ? "네이버" : "구글";
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var buttons = U.H(
+            U.Btn("새로 고침", async () => { await Guard(() => _host.Google.RefreshCalendarsAsync(a, CancellationToken.None)); Render(page); }, "GhostPill", "달력 목록 새로 고침"),
+            U.Btn(a.NeedsReconnect ? "다시 연결" : "연결 끊기", async () =>
+            {
+                if (a.NeedsReconnect)
+                {
+                    if (naver)
+                    {
+                        _naverReconnect = FeatherCalendar.Core.Naver.NaverEvents.UserOf(a.Email);
+                        Render("naver");
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => _naverForm?.FocusFirst()));
+                    }
+                    else await Connect(a.Email);
+                    return;
+                }
+                if (!Ask.Confirm(this, Emo.Link, $"{name} 연결을 끊을까요?",
+                        naver ? "네이버 캘린더 일정은 네이버에 그대로 남아요. 이 PC에 보관한 애플리케이션 비밀번호는 지워요 (네이버 보안설정에서도 지울 수 있어요)."
+                              : "구글 캘린더 일정은 구글에 그대로 남아요.", "끊기", true)) return;
+                await _host.Google.DisconnectAsync(a.Email);
+                _host.RefreshAll();
+                Render(page);
+            }, a.NeedsReconnect ? "PrimaryPill" : "Pill"));
+        DockPanel.SetDock(buttons, Dock.Right);
+        head.Children.Add(buttons);
+        var state = !a.NeedsReconnect ? "연결됨"
+            : naver ? "연결이 끊겼어요 — 애플리케이션 비밀번호를 지웠거나 바뀌었을 때예요. [다시 연결]을 눌러 새 비밀번호를 넣어 주세요"
+            : "연결이 만료됐어요 — [다시 연결]을 눌러 주세요";
+        var who = U.V(U.T(name, 14.5, FontWeights.SemiBold), U.Sub(state, 12));
+        if (a.NeedsReconnect && who.Children[1] is TextBlock wt) wt.Foreground = Theme.Brush(Theme.Warn);
+        head.Children.Add(who);
+        var box = new StackPanel();
+        box.Children.Add(head);
+        box.Children.Add(U.Sub($"이 PC에서 보일 {svc} 달력 (기기마다 따로 정해요)", 12));
+        foreach (var cal in a.Calendars)
+        {
+            var c = cal;
+            var label = U.H(U.Dot(Theme.Hex(c.Color), 10), U.T(" " + c.Name + (c.Primary ? " (기본)" : ""), 13.5));
+            if (!c.CanWrite || c.IsHolidayCalendar)
+                label.Children.Add(U.Sub(c.IsHolidayCalendar ? "  공휴일은 달력에 이미 나와요" : "  읽기 전용", 12, false));
+            var sw = new CheckBox { Content = label, IsChecked = c.Visible };
+            U.ApplyStyle(sw, "Switch");
+            sw.Click += (_, _) => { c.Visible = sw.IsChecked == true; Changed(); _host.Google.Invalidate(); _host.EnsureGoogleRange(null); };
+            box.Children.Add(sw);
+        }
+        return box;
+    }
+
+    /// <summary>새 일정 넣을 기본 달력 + 깃털에만 있던 일정을 그 달력으로 옮기기 (구글·네이버 공통)</summary>
+    private void TargetGroup(StackPanel p, string dest)
+    {
+        bool naver = dest == AppHost.DestNaver;
+        var svc = naver ? "네이버" : "구글";
+        var targets = _host.TargetsOf(dest);
+        if (targets.Count == 0) return;
+        var defTarget = _host.DefaultTargetOf(dest);
+        var pick = U.OptCombo(targets, targets.Any(o => (string?)o.Value == defTarget) ? defTarget : targets[0].Value, "PillCombo");
+        pick.SelectionChanged += (_, _) =>
+        {
+            if (U.Val<string>(pick) is not string v) return;
+            if (naver) S.LastNaverTarget = v; else S.LastEventTarget = v;
+            Changed(false);
+        };
+        var last = _host.Google.LastFetchUtc is DateTime lf ? $"마지막 확인 {lf.ToLocalTime():HH:mm:ss}" : "아직 확인 전";
+        var box = U.V(
+            U.Section(Emo.Sync, $"{svc} 캘린더와 맞추기"),
+            U.Sub($"일정을 넣을 때 '{svc}'를 고르면 {svc} 캘린더에 바로 들어가요. '내 할 일'을 고르면 깃털에만 남아요. · {last}", 12),
+            U.Row($"{svc}에 넣을 달력", $"'{svc}'를 골랐을 때 처음 골라져 있는 달력", pick, 230));
+        var local = _host.LocalOnlyEvents();
+        int lunar = _host.Store.Live<EventItem>().Count(e => !GoogleRrule.Supported(e.Recurrence));
+        if (local.Count > 0)
+        {
+            var moveRow = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+            var moveBtn = U.Btn(Emo.Calendar, $"{svc} 캘린더로 모두 옮기기", async () =>
+            {
+                var to = U.Val<string>(pick) ?? defTarget;
+                var calName = (pick.SelectedItem as Opt)?.Label ?? $"{svc} 캘린더";
+                if (!Ask.Confirm(this, Emo.Calendar, $"깃털에만 있는 일정 {local.Count}개를 {svc} 캘린더로 옮길까요?",
+                        $"'{calName}' 달력에 넣고, 휴대폰 등 다른 곳의 {svc} 캘린더에도 보여요. 형광펜·메모·마감은 그대로 붙어 있고, 깃털 쪽 것은 휴지통으로 가요(되살릴 수 있어요).",
+                        "옮기기")) return;
+                IsEnabled = false;
+                try
+                {
+                    var (moved, failed) = await _host.MoveLocalEventsToGoogleAsync(to);
+                    _host.Toast($"일정 {moved}개를 {svc} 캘린더로 옮겼어요",
+                        failed > 0 ? $"{failed}개는 옮기지 못해 깃털에 그대로 뒀어요" : $"이제 {svc} 캘린더와 함께 맞춰져요", null);
+                }
+                finally { IsEnabled = true; }
+                Render(naver ? "naver" : "google");
+            }, "PrimaryPill", $"깃털에만 있던 일정을 {svc} 캘린더로 옮겨요", 15);
+            DockPanel.SetDock(moveBtn, Dock.Right);
+            moveRow.Children.Add(moveBtn);
+            moveRow.Children.Add(U.V(U.T($"깃털에만 있는 일정 {local.Count}개", 13.5, FontWeights.Medium),
+                U.Sub("구글·네이버에 올리지 않고 내 기기끼리만 맞추던 일정이에요", 12)));
+            box.Children.Add(moveRow);
+        }
+        if (lunar > 0) box.Children.Add(U.Hint($"음력 반복 일정 {lunar}개는 {svc} 캘린더에 넣을 수 없어 깃털에만 둬요"));
+        p.Children.Add(Group(box));
+    }
+
+    /// <summary>구글과 네이버가 둘 다 연결됐을 때: '구글+네이버'가 어떻게 움직이는지</summary>
+    private void BothGroup(StackPanel p)
+    {
+        if (!_host.HasGoogleCalendar || !_host.HasNaverCalendar) return;
+        p.Children.Add(Group(
+            U.Section(Emo.Link, "구글+네이버 함께 넣기"),
+            U.Sub("일정을 넣을 때 '구글+네이버'를 고르면 두 캘린더에 함께 들어가고 서로 묶여요. 깃털에서 고치거나 지우면 양쪽이 같이 바뀌고, 달력에는 한 번만 보여요. 휴대폰 등에서 한쪽만 고치면 그쪽만 바뀌어요.", 12)));
+    }
+
+    // ───────────── 네이버 캘린더 ─────────────
+    private string? _naverReconnect;
+    private NaverConnectForm? _naverForm;
+
+    private void PageNaver(StackPanel p)
+    {
+        p.Children.Add(U.PageHead(Emo.Spiral, "네이버 캘린더",
+            "네이버 캘린더와 양쪽으로 맞춰요. 여기서 넣고·고치고·지우면 네이버에 바로 반영되고, 네이버(앱·웹)에서 바뀐 것은 30초마다 확인해 여기에도 보여요. 형광펜·메모는 네이버에 올리지 않고 깃털 동기화로만 오가요."));
+        var accounts = _host.Google.Accounts.Where(a => a.IsNaver).ToList();
+        foreach (var acc in accounts) p.Children.Add(Group(AccountBox(acc, "naver")));
+        TargetGroup(p, AppHost.DestNaver);
+        BothGroup(p);
+
+        // 연결하기: 안내 보기 + 아이디·애플리케이션 비밀번호
+        var guide = U.Btn(Emo.Point, "그림으로 따라 하기 (처음이라면 여기부터)", () => NaverGuideWindow.Open(_host, _naverReconnect), "PrimaryPill",
+            "네이버에서 애플리케이션 비밀번호를 만드는 길을 장면마다 짚어 줘요", 16);
+        guide.HorizontalAlignment = HorizontalAlignment.Left;
+        guide.Margin = new Thickness(0, 10, 0, 14);
+        var form = _naverForm = new NaverConnectForm(_host, this, _naverReconnect);
+        form.Connected += (acc, cleared) =>
+        {
+            _naverReconnect = null;
+            _host.Toast("네이버 캘린더를 연결했어요", $"{FeatherCalendar.Core.Naver.NaverEvents.Display(acc.Email)} · 달력 {acc.Calendars.Count}개"
+                + (cleared ? "\n복사해 둔 비밀번호는 클립보드에서 지웠어요" : ""), null);
+            Render("naver");
+        };
+        bool reconnect = _naverReconnect != null;
+        p.Children.Add(Group(
+            U.Section(Emo.LockKey, reconnect ? "새 애플리케이션 비밀번호로 다시 연결" : accounts.Count > 0 ? "네이버 계정 더 연결" : "네이버 캘린더 연결하기"),
+            U.Sub("네이버 로그인 비밀번호 대신, 네이버 보안설정에서 만든 '애플리케이션 비밀번호'로 연결해요. 처음이라면 아래 안내를 먼저 봐 주세요 — 3분이면 돼요.", 12),
+            guide, form.View));
+        p.Children.Add(U.Hint("다른 PC에서도 쓰려면 그 PC의 깃털 캘린더에서 한 번 더 연결해 주세요 (비밀번호는 PC마다 따로 보관해요). 필요 없어진 비밀번호는 네이버 보안설정 › 2단계 인증 관리에서 지울 수 있어요."));
+        StatusLines(p);
     }
 
     private FrameworkElement KeyFields()

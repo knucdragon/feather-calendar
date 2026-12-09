@@ -423,6 +423,171 @@ Section("구글 캘린더 양쪽 맞추기(가짜 구글)");
     try { Directory.Delete(gdir, true); } catch { }
 }
 
+// ───────────── 네이버 캘린더 (iCalendar · CalDAV) ─────────────
+Section("네이버 캘린더: iCalendar 읽기·쓰기");
+{
+    // 접힌 줄·이스케이프·따옴표 매개변수
+    var icsText = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a1\r\nSUMMARY:회의\\, 보고\\; 정리\\n둘째 줄\r\nDESCRIPTION:긴 설명이 이어\r\n 지는 줄\r\nX-NAVER-STICKER;X-P=\"a:b;c\":5\r\nDTSTART;TZID=Asia/Seoul:20261210T100000\r\nDTEND;TZID=Asia/Seoul:20261210T113000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    var root = FeatherCalendar.Core.Naver.Ics.Parse(icsText)!;
+    var ve = root.Kids("VEVENT").Single();
+    Eq("회의, 보고; 정리\n둘째 줄", ve.Text("SUMMARY"), "ICS: 이스케이프 풀기");
+    Eq("긴 설명이 이어지는 줄", ve.Text("DESCRIPTION"), "ICS: 접힌 줄 잇기");
+    Eq("a:b;c", ve.Get("X-NAVER-STICKER")!.Param("X-P"), "ICS: 따옴표 안의 : ; 는 그대로");
+    var again = FeatherCalendar.Core.Naver.Ics.Parse(FeatherCalendar.Core.Naver.Ics.Serialize(root))!;
+    Eq("회의, 보고; 정리\n둘째 줄", again.Kids("VEVENT").Single().Text("SUMMARY"), "ICS: 다시 써도 같음");
+    Check(again.Kids("VEVENT").Single().Get("X-NAVER-STICKER") != null, "ICS: 모르는 줄(네이버 스티커 등)도 그대로 남김");
+    var longLine = new IcsComponentFactory().Long();
+    Check(FeatherCalendar.Core.Naver.Ics.Serialize(longLine).Split("\r\n").All(l => System.Text.Encoding.UTF8.GetByteCount(l) <= 75), "ICS: 75바이트마다 접기 (한글 안 깨짐)");
+    Eq(new string('가', 80), FeatherCalendar.Core.Naver.Ics.Parse(FeatherCalendar.Core.Naver.Ics.Serialize(longLine))!.Text("SUMMARY"), "ICS: 접은 한글 줄 다시 읽기");
+
+    var seoul = FeatherCalendar.Core.Naver.Ics.FindZone("Asia/Seoul")!;
+    var want = TimeZoneInfo.ConvertTime(new DateTime(2026, 12, 10, 10, 0, 0), seoul, TimeZoneInfo.Local);
+    Eq(want, FeatherCalendar.Core.Naver.Ics.ReadDate(ve.Get("DTSTART"))!.Value.Local, "ICS: 서울 시각 → 이 PC 시각");
+    Eq(true, FeatherCalendar.Core.Naver.Ics.ReadDate("20261225", "DATE", null)!.Value.AllDay, "ICS: 종일 날짜");
+    Eq(TimeZoneInfo.ConvertTimeFromUtc(new DateTime(2026, 12, 10, 1, 0, 0, DateTimeKind.Utc), TimeZoneInfo.Local),
+        FeatherCalendar.Core.Naver.Ics.ReadDate("20261210T010000Z", null, null)!.Value.Local, "ICS: UTC 시각");
+    Eq(-10, FeatherCalendar.Core.Naver.Ics.DurationMinutes("-PT10M"), "ICS: 알림 10분 전");
+    Eq(-1440 - 90, FeatherCalendar.Core.Naver.Ics.DurationMinutes("-P1DT1H30M"), "ICS: 알림 하루 1시간 30분 전");
+    Eq("-PT1H30M", FeatherCalendar.Core.Naver.Ics.MinutesToTrigger(90), "ICS: 90분 전 쓰기");
+    Eq("-P1D", FeatherCalendar.Core.Naver.Ics.MinutesToTrigger(1440), "ICS: 하루 전 쓰기");
+
+    var st = new DateTime(2026, 12, 9, 10, 0, 0); // 수요일
+    Recurrence? R(string rule) => FeatherCalendar.Core.Naver.Ics.ParseRrule(rule, st);
+    Eq(RepeatKind.Weekdays, R("FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")!.Kind, "RRULE: 평일");
+    var wk = R("FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,FR;UNTIL=20270301T145959Z")!;
+    Check(wk.Kind == RepeatKind.Weekly && wk.Interval == 2 && wk.Days!.SequenceEqual(new[] { DayOfWeek.Wednesday, DayOfWeek.Friday }) && wk.Until != null, "RRULE: 격주 수·금 + 끝나는 날");
+    Eq(-1, R("FREQ=MONTHLY;BYMONTHDAY=-1")!.MonthDay, "RRULE: 매월 말일");
+    Eq(2, R("FREQ=MONTHLY;BYDAY=2WE")!.WeekOfMonth, "RRULE: 매월 둘째 수요일");
+    Eq(-1, R("FREQ=MONTHLY;BYDAY=WE;BYSETPOS=-1")!.WeekOfMonth, "RRULE: 매월 마지막 수요일 (BYSETPOS)");
+    Eq(5, R("FREQ=DAILY;COUNT=5")!.Count, "RRULE: 5번");
+    Check(R("FREQ=HOURLY") == null && R("FREQ=MONTHLY;BYDAY=2MO") == null && R("FREQ=YEARLY;BYMONTH=3") == null, "RRULE: 깃털이 못 나타내는 규칙은 null (첫 일정만 보임)");
+    // 깃털 → RRULE → 깃털 되돌리기
+    foreach (var key in new[] { "daily", "weekdays", "weekly", "monthly", "yearly" })
+    {
+        var orig = RecurrencePresets.Build(key, DateOnly.FromDateTime(st), null, null, null)!;
+        var rule = FeatherCalendar.Core.Google.GoogleRrule.From(orig, DateOnly.FromDateTime(st))!;
+        var back = R(rule[6..]);
+        Check(back != null && back.Kind == orig.Kind && back.Occurrences(DateOnly.FromDateTime(st), D(2026, 12, 1), D(2027, 6, 30)).SequenceEqual(orig.Occurrences(DateOnly.FromDateTime(st), D(2026, 12, 1), D(2027, 6, 30))),
+            $"RRULE: {key} 되돌려도 같은 날짜");
+    }
+}
+
+Section("네이버 캘린더 양쪽 맞추기(가짜 CalDAV 서버)");
+{
+    var ndir = Path.Combine(Path.GetTempPath(), "fc-ntest-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(ndir);
+    var fn = new FakeCalDav();
+    var nset = new DeviceSettings();
+    var problems = new List<string>();
+    var ns = new FeatherCalendar.Core.Google.GoogleService(new HttpClient(fn), nset, () => { }, new PlainProtector(), ndir,
+        new FeatherCalendar.Core.Google.GoogleClientConfig("test.apps.googleusercontent.com", "test-secret-0123456789"))
+    { NaverBaseUrl = "https://caldav.test" };
+    ns.Problem += m => problems.Add(m);
+    var nct = CancellationToken.None;
+    var n0 = DateOnly.FromDateTime(DateTime.Today);
+    string Seoul(DateOnly d, int h, int m) => d.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + $"T{h:00}{m:00}00";
+    DateTime SeoulLocal(DateOnly d, int h, int m) => TimeZoneInfo.ConvertTime(d.ToDateTime(new TimeOnly(h, m)), FeatherCalendar.Core.Naver.Ics.FindZone("Asia/Seoul")!, TimeZoneInfo.Local);
+
+    // 네이버에 미리 있던 일정: 보통 일정(스티커 포함) · 종일 · 매주 반복(빠진 날 + 옮긴 날)
+    fn.Seed("ev1.ics", $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\nSUMMARY:투자심의\r\nX-NAVER-STICKER:7\r\nDTSTART;TZID=Asia/Seoul:{Seoul(n0.AddDays(1), 14, 0)}\r\nDTEND;TZID=Asia/Seoul:{Seoul(n0.AddDays(1), 15, 0)}\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    fn.Seed("ev2.ics", $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev2\r\nSUMMARY:창립기념일\r\nDTSTART;VALUE=DATE:{n0.AddDays(3):yyyyMMdd}\r\nDTEND;VALUE=DATE:{n0.AddDays(4):yyyyMMdd}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    fn.Seed("ev3.ics", $"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev3\r\nSUMMARY:주간회의\r\nDTSTART;TZID=Asia/Seoul:{Seoul(n0, 9, 0)}\r\nDTEND;TZID=Asia/Seoul:{Seoul(n0, 10, 0)}\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE;TZID=Asia/Seoul:{Seoul(n0.AddDays(7), 9, 0)}\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:ev3\r\nRECURRENCE-ID;TZID=Asia/Seoul:{Seoul(n0.AddDays(14), 9, 0)}\r\nSUMMARY:주간회의 (장소 변경)\r\nDTSTART;TZID=Asia/Seoul:{Seoul(n0.AddDays(14), 11, 0)}\r\nDTEND;TZID=Asia/Seoul:{Seoul(n0.AddDays(14), 12, 0)}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+
+    // 연결: 틀린 비밀번호 → 알아듣기 쉬운 안내 / 맞으면 일정 달력만 (할 일 목록은 뺌)
+    string? wrong = null;
+    try { await ns.ConnectNaverAsync("tester", "wrong", nct); } catch (FeatherCalendar.Core.Google.GoogleAuthException ex) { wrong = ex.Message; }
+    Check(wrong != null && wrong.Contains("애플리케이션 비밀번호"), "네이버: 틀린 비밀번호면 애플리케이션 비밀번호 안내");
+    var nacc = await ns.ConnectNaverAsync("tester@naver.com", "abcd efgh ijkl", nct);
+    Check(nacc.IsNaver && nacc.Email == "naver:tester" && nacc.Calendars.Count == 1 && nacc.Calendars[0].Name == "내 캘린더" && nacc.Calendars[0].Primary && nacc.Calendars[0].CanWrite,
+        "네이버: 연결 — '@naver.com'·띄어쓰기 정리, 일정 달력만, 기본 달력");
+    var cal = nacc.Calendars[0];
+
+    await ns.RefreshRangeAsync(n0, n0.AddDays(30), TimeSpan.Zero, nct);
+    List<FeatherCalendar.Core.Google.GoogleEvent> All() => ns.EventsBetween(n0.AddDays(-1), n0.AddDays(40));
+    var e1 = All().Single(e => e.EventId == "ev1");
+    Check(e1.Summary == "투자심의" && e1.Start == SeoulLocal(n0.AddDays(1), 14, 0) && e1.Reminders.SequenceEqual(new[] { 30 }) && e1.Href!.EndsWith("ev1.ics"),
+        "네이버: 받기 — 제목·시각·알림·파일 주소");
+    Check(All().Single(e => e.EventId == "ev2").AllDay, "네이버: 종일 일정");
+    var nWeekly = All().Where(e => e.RecurringEventId == "ev3").OrderBy(e => e.Start).ToList();
+    Check(nWeekly.Count == 3 && nWeekly[1].Summary == "주간회의 (장소 변경)" && nWeekly[1].Start == SeoulLocal(n0.AddDays(14), 11, 0) && nWeekly.All(w => w.StartDate != n0.AddDays(7)),
+        $"네이버: 반복 펼치기 — 빠진 날 빼고, 옮긴 날 반영 ({nWeekly.Count}건)");
+
+    // 바뀐 게 없으면 표시만 묻고 끝
+    int reports = fn.Reports;
+    await ns.PollChangesAsync(nct);
+    Eq(reports, fn.Reports, "네이버: 바뀐 게 없으면 일정 목록을 다시 받지 않음");
+
+    // 네이버(휴대폰)에서 고치고 지움 → 반영
+    fn.Edit("ev1.ics", t => t.Replace("SUMMARY:투자심의", "SUMMARY:투자심의위원회"));
+    fn.Remove("ev2.ics");
+    await ns.PollChangesAsync(nct);
+    Check(All().Any(e => e.Summary == "투자심의위원회") && All().All(e => e.EventId != "ev2"), "네이버: 저쪽에서 고치고 지운 것이 들어옴");
+
+    // 여기서 넣기
+    var made = await ns.CreateAsync(nacc.Email, cal.Id, new FeatherCalendar.Core.Google.GoogleEventDraft
+    {
+        Summary = "팀 점심, 회식", Location = "본관 1층", Start = n0.AddDays(2).ToDateTime(new TimeOnly(12, 0)), End = n0.AddDays(2).ToDateTime(new TimeOnly(13, 0)),
+        Reminders = new() { 10 },
+    }, nct);
+    var putIcs = fn.Body(made!.Href!);
+    var putRoot = FeatherCalendar.Core.Naver.Ics.Parse(putIcs)!;
+    var putEv = putRoot.Kids("VEVENT").Single();
+    Check(!made.Pending && putEv.Text("SUMMARY") == "팀 점심, 회식" && putEv.Text("LOCATION") == "본관 1층" && putEv.Kids("VALARM").Single().Get("TRIGGER")!.Value == "-PT10M"
+          && (putEv.Get("DTSTART")!.Param("TZID") == null || putRoot.Kids("VTIMEZONE").Any()),
+        "네이버: 여기서 넣은 일정이 네이버에 들어감 (제목·장소·알림·시간대)");
+    Eq(made.Start, FeatherCalendar.Core.Naver.Ics.ReadDate(putEv.Get("DTSTART"))!.Value.Local, "네이버: 넣은 시각 그대로");
+
+    // 반복 일정 넣기 → 날마다 바로 보임
+    var nRep = await ns.CreateAsync(nacc.Email, cal.Id, new FeatherCalendar.Core.Google.GoogleEventDraft
+    {
+        Summary = "스탠드업", Start = n0.ToDateTime(new TimeOnly(8, 30)), End = n0.ToDateTime(new TimeOnly(8, 45)),
+        Recurrence = new Recurrence { Kind = RepeatKind.Daily, Count = 3 },
+    }, nct);
+    Eq(3, All().Count(e => e.Summary == "스탠드업"), "네이버: 반복 일정 넣으면 날마다 바로 보임");
+
+    // 고치기 (모르는 줄은 남김)
+    var e1n = All().Single(e => e.EventId == "ev1");
+    await ns.UpdateAsync(e1n, new FeatherCalendar.Core.Google.GoogleEventDraft { Summary = "투자심의(확정)", Start = e1n.Start, End = e1n.End.AddMinutes(30) }, false, nct);
+    var ev1Ics = FeatherCalendar.Core.Naver.Ics.Parse(fn.Body("ev1.ics"))!.Kids("VEVENT").Single();
+    Check(ev1Ics.Text("SUMMARY") == "투자심의(확정)" && ev1Ics.Get("X-NAVER-STICKER") != null && ev1Ics.Get("SEQUENCE") != null, "네이버: 고치기 — 스티커 같은 네이버 정보는 남김");
+
+    // 반복 중 그날만 고치기·지우기
+    var third = All().Where(e => e.Summary == "스탠드업").OrderBy(e => e.Start).ToList();
+    var lateStart = third[1].Start.AddHours(1);
+    await ns.UpdateAsync(third[1], new FeatherCalendar.Core.Google.GoogleEventDraft { Summary = "스탠드업(이날만 늦게)", Start = lateStart, End = third[1].End.AddHours(1) }, false, nct);
+    await ns.DeleteAsync(third[2], nct);
+    var repRoot = FeatherCalendar.Core.Naver.Ics.Parse(fn.Body(nRep!.Href!))!;
+    Check(repRoot.Kids("VEVENT").Count() == 2 && repRoot.Kids("VEVENT").Any(v => v.Get("RECURRENCE-ID") != null) && repRoot.Kids("VEVENT").First().Get("EXDATE") != null,
+        "네이버: 그날만 고치기(떼어 낸 일정)·그날만 지우기(빠진 날)");
+    var stand = All().Where(e => e.Summary.StartsWith("스탠드업")).OrderBy(e => e.Start).ToList();
+    Check(stand.Count == 2 && stand[1].Summary == "스탠드업(이날만 늦게)" && stand[1].Start == lateStart, "네이버: 그날만 바뀐 것이 바로 보임");
+
+    // 그사이 네이버에서 바뀌었으면(412) 새로 받아 한 번 더
+    fn.FailNextPutWith412 = true;
+    var e1c = All().Single(e => e.EventId == "ev1");
+    await ns.UpdateAsync(e1c, new FeatherCalendar.Core.Google.GoogleEventDraft { Summary = "투자심의(재확정)", Start = e1c.Start, End = e1c.End }, false, nct);
+    Eq("투자심의(재확정)", FeatherCalendar.Core.Naver.Ics.Parse(fn.Body("ev1.ics"))!.Kids("VEVENT").Single().Text("SUMMARY"), "네이버: 겹쳐 고쳐짐(412)이면 다시 받아 한 번 더");
+
+    // 통째로 지우기
+    await ns.DeleteAsync(All().Single(e => e.Summary == "팀 점심, 회식"), nct);
+    Check(!fn.Has(made.Href!) && ns.PendingCount == 0, "네이버: 지우기");
+
+    // 일정 내용을 따로 주는 서버(모아 받기)
+    fn.OmitDataInQuery = true;
+    await ns.RefreshRangeAsync(n0, n0.AddDays(30), TimeSpan.Zero, nct);
+    Check(All().Any(e => e.Summary == "투자심의(재확정)"), "네이버: 목록에 내용이 없으면 모아 받기로 받음");
+    fn.OmitDataInQuery = false;
+
+    // 비밀번호가 바뀌면 다시 연결 안내 (계속 두드리지 않음)
+    fn.Password = "changed";
+    fn.Edit("ev1.ics", t => t.Replace("투자심의(재확정)", "x"));
+    await ns.PollChangesAsync(nct);
+    Check(nacc.NeedsReconnect && problems.Any(p => p.Contains("tester@naver.com")), "네이버: 비밀번호가 바뀌면 다시 연결 안내");
+
+    ns.Flush();
+    try { Directory.Delete(ndir, true); } catch { }
+}
+
 try { Directory.Delete(tmp, true); } catch { }
 
 Console.WriteLine();
@@ -557,5 +722,113 @@ sealed class FakeGoogle : HttpMessageHandler
             return Ok(res.ToJsonString());
         }
         return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) { Content = new StringContent("{}") };
+    }
+}
+
+/// <summary>시험용: 아주 긴 한글 제목 하나짜리 묶음</summary>
+sealed class IcsComponentFactory
+{
+    public FeatherCalendar.Core.Naver.IcsComponent Long()
+    {
+        var c = new FeatherCalendar.Core.Naver.IcsComponent { Name = "VEVENT" };
+        c.SetText("SUMMARY", new string('가', 80));
+        return c;
+    }
+}
+
+/// <summary>시험용 가짜 네이버 CalDAV 서버 (로그인·달력 찾기·바뀜 표시·조회·모아 받기·넣기·고치기·지우기)</summary>
+sealed class FakeCalDav : HttpMessageHandler
+{
+    private const string Cal = "/caldav/tester/calendar/111/";
+    private const string Todo = "/caldav/tester/calendar/222/";
+    private readonly Dictionary<string, (string Ics, int Ver)> _res = new();
+    private int _ctag = 1;
+    public string User = "tester";
+    public string Password = "abcdefghijkl";
+    public int Reports;
+    public bool OmitDataInQuery;
+    public bool FailNextPutWith412;
+
+    public void Seed(string name, string ics) { lock (_res) { _res[Cal + name] = (ics, 1); _ctag++; } }
+    public void Edit(string name, Func<string, string> f)
+    {
+        lock (_res) { var href = name.StartsWith('/') ? name : Cal + name; var r = _res[href]; _res[href] = (f(r.Ics), r.Ver + 1); _ctag++; }
+    }
+    public void Remove(string name) { lock (_res) { _res.Remove(Cal + name); _ctag++; } }
+    public string Body(string hrefOrName) { lock (_res) return _res[hrefOrName.StartsWith('/') ? hrefOrName : Cal + hrefOrName].Ics; }
+    public bool Has(string href) { lock (_res) return _res.ContainsKey(href); }
+
+    private static HttpResponseMessage Xml(int code, string xml) => new((System.Net.HttpStatusCode)code)
+    { Content = new StringContent(xml, System.Text.Encoding.UTF8, "application/xml") };
+
+    private static string Esc(string s) => System.Security.SecurityElement.Escape(s)!;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        var auth = req.Headers.Authorization;
+        var expect = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"{User}:{Password}"));
+        if (auth?.Scheme != "Basic" || auth.Parameter != expect) return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        var path = req.RequestUri!.AbsolutePath;
+        var body = req.Content != null ? await req.Content.ReadAsStringAsync(ct) : "";
+        var m = req.Method.Method;
+        lock (_res)
+        {
+            if (m == "PROPFIND" && path == "/principals/")
+                return Xml(207, "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/principals/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/principals/users/tester/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>");
+            if (m == "PROPFIND" && path == "/principals/users/tester/")
+                return Xml(207, "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/principals/users/tester/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/caldav/tester/calendar/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>");
+            if (m == "PROPFIND" && path == "/caldav/tester/calendar/")
+                return Xml(207, "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ap=\"http://apple.com/ns/ical/\">"
+                    + "<d:response><d:href>/caldav/tester/calendar/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+                    + $"<d:response><d:href>{Cal}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>내 캘린더</d:displayname><cs:getctag>{_ctag}</cs:getctag><ap:calendar-color>#2DB400FF</ap:calendar-color><c:supported-calendar-component-set><c:comp name=\"VEVENT\"/></c:supported-calendar-component-set><d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:current-user-privilege-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+                    + $"<d:response><d:href>{Todo}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>내 할 일</d:displayname><c:supported-calendar-component-set><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+                    + "</d:multistatus>");
+            if (m == "PROPFIND" && path == Cal)
+                return Xml(207, $"<d:multistatus xmlns:d=\"DAV:\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:response><d:href>{Cal}</d:href><d:propstat><d:prop><cs:getctag>{_ctag}</cs:getctag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>");
+            if (m == "REPORT" && path == Cal)
+            {
+                var sb = new System.Text.StringBuilder("<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\">");
+                IEnumerable<string> hrefs = body.Contains("calendar-multiget")
+                    ? System.Text.RegularExpressions.Regex.Matches(body, "<d:href>(.*?)</d:href>").Select(x => System.Net.WebUtility.HtmlDecode(x.Groups[1].Value))
+                    : _res.Keys.ToList();
+                bool withData = body.Contains("calendar-multiget") || !OmitDataInQuery;
+                if (!body.Contains("calendar-multiget")) Reports++;
+                foreach (var h in hrefs)
+                {
+                    if (!_res.TryGetValue(h, out var r)) continue;
+                    sb.Append($"<d:response><d:href>{Esc(h)}</d:href><d:propstat><d:prop><d:getetag>\"{r.Ver}\"</d:getetag>");
+                    if (withData) sb.Append($"<c:calendar-data>{Esc(r.Ics)}</c:calendar-data>");
+                    sb.Append("</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>");
+                }
+                return Xml(207, sb.Append("</d:multistatus>").ToString());
+            }
+            if (m == "GET")
+            {
+                if (!_res.TryGetValue(path, out var r)) return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+                var res = new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(r.Ics, System.Text.Encoding.UTF8, "text/calendar") };
+                res.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue($"\"{r.Ver}\"");
+                return res;
+            }
+            if (m == "PUT")
+            {
+                bool exists = _res.TryGetValue(path, out var r);
+                if (req.Headers.TryGetValues("If-None-Match", out var inm) && inm.Contains("*") && exists) return new HttpResponseMessage(System.Net.HttpStatusCode.PreconditionFailed);
+                if (FailNextPutWith412 && exists) { FailNextPutWith412 = false; _res[path] = (r.Ics, r.Ver + 1); _ctag++; return new HttpResponseMessage(System.Net.HttpStatusCode.PreconditionFailed); }
+                if (req.Headers.TryGetValues("If-Match", out var im) && exists && im.First() != $"\"{r.Ver}\"") return new HttpResponseMessage(System.Net.HttpStatusCode.PreconditionFailed);
+                if (FeatherCalendar.Core.Naver.Ics.Parse(body)?.Kids("VEVENT").Any() != true) return new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest);
+                _res[path] = (body, exists ? r.Ver + 1 : 1);
+                _ctag++;
+                var res = new HttpResponseMessage(exists ? System.Net.HttpStatusCode.NoContent : System.Net.HttpStatusCode.Created);
+                res.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue($"\"{_res[path].Ver}\"");
+                return res;
+            }
+            if (m == "DELETE")
+            {
+                if (!_res.Remove(path)) return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+                _ctag++;
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
+            }
+        }
+        return new HttpResponseMessage(System.Net.HttpStatusCode.MethodNotAllowed);
     }
 }

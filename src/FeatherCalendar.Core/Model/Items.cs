@@ -138,6 +138,8 @@ public sealed class AnnotationItem : SyncItem
     public string? Highlight { get; set; }
     public string? Note { get; set; }
     public bool IsDeadline { get; set; }
+    /// <summary>'구글+네이버'로 함께 넣어 묶인 다른 쪽 일정 키 (한쪽을 고치거나 지우면 같이)</summary>
+    public string? TwinKey { get; set; }
     /// <summary>표시용 (검색 결과 등)</summary>
     public string? CachedTitle { get; set; }
     public DateOnly? CachedDate { get; set; }

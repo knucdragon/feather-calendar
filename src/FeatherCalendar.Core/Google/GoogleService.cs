@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FeatherCalendar.Core.Naver;
 using FeatherCalendar.Core.Store;
 using FeatherCalendar.Core.Util;
 
@@ -12,6 +13,8 @@ public sealed class GoogleCache
     /// <summary>달력별로 받아 둔 기간</summary>
     public List<FetchedRange> Ranges { get; set; } = new();
     public Dictionary<string, Dictionary<string, string>> Colors { get; set; } = new();
+    /// <summary>네이버 달력별 바뀜 표시(ctag) — 같으면 받을 것이 없음</summary>
+    public Dictionary<string, string> Ctags { get; set; } = new();
     public List<OutboxOp> Outbox { get; set; } = new();
 }
 
@@ -36,6 +39,9 @@ public sealed class OutboxOp
     public bool IncludeRecurrence { get; set; }
     /// <summary>insert일 때 임시로 보여 준 일정 키</summary>
     public string? TempKey { get; set; }
+    /// <summary>네이버: 일정 파일 주소와 반복 중 그날(이 날만 고치기·지우기)</summary>
+    public string? Href { get; set; }
+    public DateOnly? Occurrence { get; set; }
     public int Attempts { get; set; }
 }
 
@@ -180,8 +186,97 @@ public sealed class GoogleService
         return acc;
     }
 
+    // ───────────── 네이버 (CalDAV) ─────────────
+
+    /// <summary>네이버 캘린더 서버 주소 (시험 때 바꿈)</summary>
+    public string NaverBaseUrl { get; set; } = CalDavClient.NaverBase;
+
+    private CalDavClient NaverClient(GoogleAccountInfo acc)
+    {
+        var pw = _protector.Unprotect(acc.RefreshTokenProtected);
+        if (string.IsNullOrEmpty(pw)) throw new GoogleAuthException("네이버 연결 정보가 없어요. 다시 연결해 주세요", true);
+        return new CalDavClient(_http, NaverBaseUrl, NaverEvents.UserOf(acc.Email), pw);
+    }
+
+    /// <summary>네이버 ID + 애플리케이션 비밀번호로 연결 (맞는지 바로 확인하고 달력 목록을 받음)</summary>
+    public async Task<GoogleAccountInfo> ConnectNaverAsync(string id, string appPassword, CancellationToken ct)
+    {
+        var user = CalDavClient.NaverUser(id);
+        if (user.Length == 0) throw new GoogleAuthException("네이버 ID를 넣어 주세요", false);
+        var pw = appPassword.Trim().Replace(" ", "");
+        if (pw.Length == 0) throw new GoogleAuthException("애플리케이션 비밀번호를 넣어 주세요", false);
+        var client = new CalDavClient(_http, NaverBaseUrl, user, pw);
+        List<CalDavCalendar> cals;
+        try { cals = await client.DiscoverAsync(ct); }
+        catch (GoogleAuthException)
+        {
+            throw new GoogleAuthException("네이버 ID나 애플리케이션 비밀번호가 맞지 않아요. 비밀번호는 네이버 비밀번호가 아니라 '애플리케이션 비밀번호'예요", false);
+        }
+        if (cals.Count == 0) throw new GoogleApiException("네이버 캘린더에서 달력을 찾지 못했어요", System.Net.HttpStatusCode.NotFound);
+        var email = NaverEvents.AccountOf(user);
+        var acc = _settings.GoogleAccounts.FirstOrDefault(a => a.Email == email);
+        if (acc == null)
+        {
+            acc = new GoogleAccountInfo { Email = email, Provider = "naver" };
+            _settings.GoogleAccounts.Add(acc);
+        }
+        acc.Provider = "naver";
+        acc.RefreshTokenProtected = _protector.Protect(pw);
+        acc.NeedsReconnect = false;
+        acc.Calendars = MapNaverCalendars(acc, cals);
+        _saveSettings();
+        return acc;
+    }
+
+    private static List<GoogleCalendarInfo> MapNaverCalendars(GoogleAccountInfo acc, List<CalDavCalendar> cals)
+    {
+        var list = new List<GoogleCalendarInfo>();
+        foreach (var c in cals)
+        {
+            var old = acc.Calendars.FirstOrDefault(x => x.Id == c.Href);
+            list.Add(new GoogleCalendarInfo
+            {
+                Id = c.Href, Name = c.Name, Color = c.Color ?? NaverEvents.DefaultColor, AccessRole = c.CanWrite ? "owner" : "reader",
+                Visible = old?.Visible ?? true,
+            });
+        }
+        // 기본 달력: '내 캘린더'가 있으면 그것, 없으면 쓸 수 있는 첫 달력
+        var primary = list.FirstOrDefault(c => c.Name == "내 캘린더" && c.CanWrite) ?? list.FirstOrDefault(c => c.CanWrite) ?? list.FirstOrDefault();
+        if (primary != null) primary.Primary = true;
+        return list;
+    }
+
+    private void NaverAuthFailed(GoogleAccountInfo acc, string message)
+    {
+        if (acc.NeedsReconnect) return;
+        acc.NeedsReconnect = true;
+        _saveSettings();
+        Problem?.Invoke($"{NaverEvents.Display(acc.Email)} — {message}");
+    }
+
+    private static (DateTime FromUtc, DateTime ToUtc) UtcRange(DateOnly from, DateOnly toExclusive) =>
+        (TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified), TimeZoneInfo.Local),
+         TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(toExclusive.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified), TimeZoneInfo.Local));
+
+    private static async Task<List<GoogleEvent>> NaverListAsync(CalDavClient client, GoogleAccountInfo acc, GoogleCalendarInfo cal,
+        DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var (fu, tu) = UtcRange(from, to.AddDays(1));
+        var res = await client.QueryAsync(cal.Id, fu, tu, ct);
+        var list = new List<GoogleEvent>();
+        foreach (var r in res) list.AddRange(NaverEvents.ToEvents(r, acc.Email, cal, from, to));
+        return list;
+    }
+
     public async Task RefreshCalendarsAsync(GoogleAccountInfo acc, CancellationToken ct)
     {
+        if (acc.IsNaver)
+        {
+            acc.Calendars = MapNaverCalendars(acc, await NaverClient(acc).DiscoverAsync(ct));
+            _saveSettings();
+            ScheduleSave();
+            return;
+        }
         var token = await TokenAsync(acc, ct);
         var cals = await _api.ListCalendarsAsync(token, ct);
         // 이전에 숨긴 달력은 계속 숨김
@@ -205,8 +300,11 @@ public sealed class GoogleService
     {
         var acc = _settings.GoogleAccounts.FirstOrDefault(a => a.Email == email);
         if (acc == null) return;
-        var refresh = _protector.Unprotect(acc.RefreshTokenProtected);
-        if (!string.IsNullOrEmpty(refresh)) await GoogleOAuth.RevokeAsync(_http, refresh);
+        if (!acc.IsNaver)
+        {
+            var refresh = _protector.Unprotect(acc.RefreshTokenProtected);
+            if (!string.IsNullOrEmpty(refresh)) await GoogleOAuth.RevokeAsync(_http, refresh);
+        }
         _settings.GoogleAccounts.Remove(acc);
         lock (_gate)
         {
@@ -214,6 +312,7 @@ public sealed class GoogleService
             foreach (var k in _cache.Events.Keys.Where(k => k.StartsWith(email + "|", StringComparison.Ordinal)).ToList()) _cache.Events.Remove(k);
             _cache.Ranges.RemoveAll(r => r.CalendarKey.StartsWith(email + "|", StringComparison.Ordinal));
             _cache.Outbox.RemoveAll(o => o.Account == email);
+            foreach (var k in _cache.Ctags.Keys.Where(k => k.StartsWith(email + "|", StringComparison.Ordinal)).ToList()) _cache.Ctags.Remove(k);
         }
         _saveSettings();
         ScheduleSave();
@@ -246,11 +345,22 @@ public sealed class GoogleService
             if (fresh) continue;
             try
             {
-                var token = await TokenAsync(acc, ct);
                 var f = from.AddDays(-7);
                 var t = to.AddDays(7);
-                var events = await _api.ListEventsAsync(token, acc.Email, cal, ColorsOf(acc.Email),
-                    f.ToDateTime(TimeOnly.MinValue), t.AddDays(1).ToDateTime(TimeOnly.MinValue), ct);
+                List<GoogleEvent> events;
+                if (acc.IsNaver)
+                {
+                    var client = NaverClient(acc);
+                    var ctag = await client.GetCtagAsync(cal.Id, ct); // 받기 전에 표시를 먼저 받아 둠 (그사이 바뀌면 다음에 또 받음)
+                    events = await NaverListAsync(client, acc, cal, f, t, ct);
+                    lock (_gate) { if (ctag != null) _cache.Ctags[key] = ctag; else _cache.Ctags.Remove(key); }
+                }
+                else
+                {
+                    var token = await TokenAsync(acc, ct);
+                    events = await _api.ListEventsAsync(token, acc.Email, cal, ColorsOf(acc.Email),
+                        f.ToDateTime(TimeOnly.MinValue), t.AddDays(1).ToDateTime(TimeOnly.MinValue), ct);
+                }
                 lock (_gate)
                 {
                     var pendingKeys = new HashSet<string>(_cache.Outbox.Where(o => o.TempKey != null).Select(o => o.TempKey!));
@@ -268,7 +378,11 @@ public sealed class GoogleService
                 changed = true;
                 LastError = null;
             }
-            catch (GoogleAuthException) { lock (_gate) _tokens.Remove(acc.Email); } // 다음에 새 토큰으로 다시
+            catch (GoogleAuthException ex)
+            {
+                if (acc.IsNaver) NaverAuthFailed(acc, ex.Message);
+                else lock (_gate) _tokens.Remove(acc.Email); // 다음에 새 토큰으로 다시
+            }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
@@ -314,6 +428,11 @@ public sealed class GoogleService
                     busy = new HashSet<string>(_cache.Outbox.Where(o => o.Account == acc.Email && o.CalendarId == cal.Id && o.EventId != null).Select(o => o.EventId!));
                 }
                 var startedUtc = DateTime.UtcNow;
+                if (acc.IsNaver)
+                {
+                    if (await PollNaverAsync(acc, cal, key, from, to, busy, ct)) changed = true;
+                    continue;
+                }
                 try
                 {
                     var token = await TokenAsync(acc, ct);
@@ -362,6 +481,48 @@ public sealed class GoogleService
             }
         }
         finally { Interlocked.Exchange(ref _polling, 0); }
+    }
+
+    /// <summary>
+    /// 네이버 달력 하나: 바뀜 표시(ctag)가 같으면 요청 한 번으로 끝, 다르면 받아 둔 기간을 다시 받아 바꿔 끼움
+    /// (지운 일정도 여기서 빠짐). 올리기를 기다리는 내 수정이 있는 일정은 건드리지 않음
+    /// </summary>
+    private async Task<bool> PollNaverAsync(GoogleAccountInfo acc, GoogleCalendarInfo cal, string key, DateOnly from, DateOnly to,
+        HashSet<string> busy, CancellationToken ct)
+    {
+        try
+        {
+            var client = NaverClient(acc);
+            var ctag = await client.GetCtagAsync(cal.Id, ct);
+            lock (_gate)
+                if (ctag != null && _cache.Ctags.TryGetValue(key, out var old) && old == ctag) return false;
+            var events = await NaverListAsync(client, acc, cal, from, to, ct);
+            bool changed = false;
+            lock (_gate)
+            {
+                bool Busy(GoogleEvent e) => busy.Contains(e.EventId) || (e.RecurringEventId != null && busy.Contains(e.RecurringEventId))
+                                            || busy.Any(b => e.EventId.StartsWith(b + "_", StringComparison.Ordinal));
+                var fresh = events.Where(e => !Busy(e)).ToDictionary(e => e.Key);
+                var oldKeys = _cache.Events.Values
+                    .Where(e => e.CalendarKey == key && !e.Pending && e.StartDate <= to && e.LastDate >= from && !Busy(e))
+                    .Select(e => e.Key).ToList();
+                foreach (var k in oldKeys)
+                    if (!fresh.ContainsKey(k)) { _cache.Events.Remove(k); changed = true; }
+                foreach (var (k, ev) in fresh)
+                {
+                    if (!_cache.Events.TryGetValue(k, out var cur) || JsonSerializer.Serialize(cur, Json.Options) != JsonSerializer.Serialize(ev, Json.Options))
+                        changed = true;
+                    _cache.Events[k] = ev;
+                }
+                if (ctag != null) _cache.Ctags[key] = ctag;
+            }
+            LastError = null;
+            return changed;
+        }
+        catch (GoogleAuthException ex) { NaverAuthFailed(acc, ex.Message); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { LastError = ex.Message; }
+        return false;
     }
 
     /// <summary>다음 새로 고침 때 모두 다시 받게 함</summary>
@@ -424,6 +585,7 @@ public sealed class GoogleService
                 {
                     Op = "patch", Account = ev.Account, CalendarId = ev.CalendarId, EventId = ev.EventId,
                     DraftJson = JsonSerializer.Serialize(draft, Json.Options), IncludeRecurrence = includeRecurrence,
+                    Href = ev.Href, Occurrence = ev.OriginalDate,
                 });
             }
         }
@@ -438,7 +600,10 @@ public sealed class GoogleService
         {
             _cache.Events.Remove(ev.Key);
             if (ev.Pending) _cache.Outbox.RemoveAll(o => o.TempKey == ev.Key);
-            else _cache.Outbox.Add(new OutboxOp { Op = "delete", Account = ev.Account, CalendarId = ev.CalendarId, EventId = ev.EventId });
+            else _cache.Outbox.Add(new OutboxOp
+            {
+                Op = "delete", Account = ev.Account, CalendarId = ev.CalendarId, EventId = ev.EventId, Href = ev.Href, Occurrence = ev.OriginalDate,
+            });
         }
         ScheduleSave();
         Changed?.Invoke();
@@ -469,8 +634,24 @@ public sealed class GoogleService
                 }
                 try
                 {
-                    var token = await TokenAsync(acc, ct);
                     var draft = op.DraftJson != null ? JsonSerializer.Deserialize<GoogleEventDraft>(op.DraftJson, Json.Options) : null;
+                    if (acc.IsNaver)
+                    {
+                        var made = await FlushNaverAsync(acc, cal, op, draft, ct);
+                        lock (_gate)
+                        {
+                            if (op.TempKey != null && made != null)
+                            {
+                                if (_createdFromTemp.Count > 64) _createdFromTemp.Clear();
+                                _createdFromTemp[op.TempKey] = made;
+                                replaced.Add((op.TempKey, made.Key));
+                            }
+                            _cache.Outbox.Remove(op);
+                        }
+                        changed = true;
+                        continue;
+                    }
+                    var token = await TokenAsync(acc, ct);
                     var colors = ColorsOf(acc.Email);
                     switch (op.Op)
                     {
@@ -513,6 +694,8 @@ public sealed class GoogleService
                 {
                     // 구글이 로그인이 풀렸다고 하면 받아 둔 접근 토큰을 버려 다음에 새로 받게 함 (안 버리면 만료될 때까지 계속 실패)
                     if (ex is GoogleAuthException or GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized }) lock (_gate) _tokens.Remove(acc.Email);
+                    // 네이버 비밀번호가 바뀌었거나 지워졌으면 다시 연결할 때까지 멈춤 (올릴 작업은 그대로 둠)
+                    if (acc.IsNaver && ex is GoogleAuthException) NaverAuthFailed(acc, ex.Message);
                     // 인터넷·응답 시간·사용량 제한·로그인 문제는 나중에 다시
                     bool transient = ex is HttpRequestException or OperationCanceledException or TimeoutException or IOException or GoogleAuthException
                         or GoogleApiException { Retryable: true } or GoogleApiException { Status: System.Net.HttpStatusCode.Unauthorized };
@@ -538,6 +721,80 @@ public sealed class GoogleService
                 Changed?.Invoke();
             }
         }
+    }
+
+    /// <summary>네이버에 올리기 한 건. 새 일정이면 만들어진 일정(반복이면 첫날)을 돌려줌</summary>
+    private async Task<GoogleEvent?> FlushNaverAsync(GoogleAccountInfo acc, GoogleCalendarInfo cal, OutboxOp op, GoogleEventDraft? draft, CancellationToken ct)
+    {
+        var client = NaverClient(acc);
+        var key = $"{acc.Email}|{cal.Id}";
+        (DateOnly From, DateOnly To)? Window()
+        {
+            lock (_gate)
+            {
+                var rs = _cache.Ranges.Where(r => r.CalendarKey == key).ToList();
+                return rs.Count == 0 ? null : (rs.Min(r => r.From), rs.Max(r => r.To));
+            }
+        }
+        // 파일 하나를 고친 뒤: 그 파일에서 나온 일정(반복이면 날마다 한 건씩)을 캐시에서 바꿔 끼움
+        void ReplaceFrom(string href, string? etag, string ics, DateOnly from, DateOnly to)
+        {
+            var evs = NaverEvents.ToEvents(new CalDavResource(href, etag, ics), acc.Email, cal, from, to);
+            lock (_gate)
+            {
+                foreach (var k in _cache.Events.Values.Where(e => e.CalendarKey == key && e.Href == href && !e.Pending).Select(e => e.Key).ToList())
+                    _cache.Events.Remove(k);
+                foreach (var e in evs) _cache.Events[e.Key] = e;
+            }
+        }
+        switch (op.Op)
+        {
+            case "insert":
+            {
+                var uid = NaverEvents.NewUid();
+                var href = cal.Id.TrimEnd('/') + "/" + uid + ".ics";
+                var ics = NaverEvents.BuildNew(draft!, uid);
+                var etag = await client.PutAsync(href, ics, null, true, ct);
+                lock (_gate) if (op.TempKey != null) _cache.Events.Remove(op.TempKey);
+                var day = DateOnly.FromDateTime(draft!.Start);
+                var w = Window() ?? (day, day);
+                ReplaceFrom(href, etag, ics, w.From < day ? w.From : day, w.To > day ? w.To : day);
+                var first = NaverEvents.ToEvents(new CalDavResource(href, etag, ics), acc.Email, cal, day, day.AddDays(366)).FirstOrDefault();
+                lock (_gate) if (first != null && !_cache.Events.ContainsKey(first.Key)) _cache.Events[first.Key] = first;
+                return first;
+            }
+            case "patch":
+            case "delete":
+            {
+                var href = op.Href ?? throw new GoogleApiException("네이버 일정 주소를 몰라요", System.Net.HttpStatusCode.NotFound);
+                if (op.Op == "delete" && op.Occurrence == null)
+                {
+                    await client.DeleteAsync(href, null, ct);
+                    lock (_gate)
+                        foreach (var k in _cache.Events.Values.Where(e => e.Href == href).Select(e => e.Key).ToList()) _cache.Events.Remove(k);
+                    return null;
+                }
+                for (int attempt = 0; ; attempt++)
+                {
+                    var cur = await client.GetAsync(href, ct) ?? throw new GoogleApiException("네이버 캘린더에 없는 일정이에요", System.Net.HttpStatusCode.NotFound);
+                    var ics = op.Op == "delete"
+                        ? NaverEvents.ApplyDeleteInstance(cur.Ics!, op.Occurrence!.Value)
+                        : NaverEvents.ApplyPatch(cur.Ics!, op.Occurrence, draft!, op.IncludeRecurrence);
+                    try
+                    {
+                        var etag = await client.PutAsync(href, ics, cur.ETag, false, ct);
+                        var w = Window();
+                        if (w != null) ReplaceFrom(href, etag, ics, w.Value.From, w.Value.To);
+                        return null;
+                    }
+                    catch (GoogleApiException ex) when ((int)ex.Status == 412 && attempt == 0)
+                    {
+                        // 그사이 네이버에서 바뀌었으면 새로 받아 한 번 더 (내 수정을 새 내용 위에 다시 적용)
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /// <summary>올릴 수 없는 작업 빼기 — 새 일정이면 내용을 잃지 않게 넘겨줌</summary>

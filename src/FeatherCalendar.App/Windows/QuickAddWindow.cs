@@ -27,11 +27,13 @@ internal sealed class QuickAddWindow : Window
     private bool _committed;
     private readonly DispatcherTimer _draftTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private const string DraftKey = "quick";
-    // 구글 캘린더(일정) / 내 할 일 고르기 — 누르기 전에는 쓴 글로 알아서 정함("할일 …"이면 할 일)
+    // 넣을 곳 고르기 (내 할 일 · 구글 · 네이버 · 구글+네이버) — 누르기 전에는 쓴 글로 알아서 정함("할일 …"이면 할 일)
     private readonly Border _dest;
-    private readonly TextBlock _where;
-    private QuickKind? _forced;
-    private bool _targetsForTodo;
+    private readonly List<string> _destKeys = new();
+    private readonly TextBlock _where, _where2;
+    private readonly ComboBox _target2;
+    private string? _destSel;
+    private string _destShown = "";
     private bool _fillingTargets;
 
     public static void Open(AppHost host, DateOnly? date, bool todo)
@@ -95,33 +97,32 @@ internal sealed class QuickAddWindow : Window
         stack.Children.Add(host2);
         stack.Children.Add(_preview);
 
-        // ── 어디에 넣을까요
-        bool googleOn = host.Google.WritableCalendars().Any();
-        _dest = U.Segmented(new (string, string, string?)[]
+        // ── 어디에 넣을까요 (연결된 곳만)
+        var dests = host.Destinations(includeTodo: true);
+        _destKeys.AddRange(dests.Select(d => d.Key));
+        var first = todo ? AppHost.DestTodo : host.DefaultDestination();
+        _dest = U.Segmented(dests.Select(d => (d.Emoji, d.Label, (string?)d.Tip)).ToList(), Math.Max(0, _destKeys.IndexOf(first)), i =>
         {
-            (Emo.Calendar, googleOn ? "구글 캘린더에 넣기" : "일정으로 넣기", googleOn ? "구글 캘린더에 바로 들어가고, 휴대폰 등 다른 곳의 구글 캘린더와 함께 맞춰져요" : "달력에 일정으로 넣어요"),
-            (Emo.Check, "내 할 일로 넣기", "구글에는 올리지 않고 깃털의 할 일로 넣어요 (체크해서 끝내는 할 일)"),
-        }, todo ? 1 : 0, i =>
-        {
-            _forced = i == 0 ? QuickKind.Event : QuickKind.Todo;
-            FillTargets();
+            _destSel = _destKeys[i];
+            FillTargets(_destSel);
             UpdatePreview();
             _box.Focus();
         }, 13);
         var destRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
-        if (!googleOn)
-        {
-            var link = U.Btn(Emo.Link, "구글 캘린더 연결하기", () => { _committing = true; SafeClose(); _host.OpenSettings("google"); }, "GhostPill", "연결하면 일정이 구글 캘린더에도 들어가요");
-            link.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(link, Dock.Right);
-            destRow.Children.Add(link);
-        }
+        var links = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (!host.HasGoogleCalendar) links.Children.Add(U.Btn("구글 연결", () => { _committing = true; SafeClose(); _host.OpenSettings("google"); }, "GhostPill", "구글 캘린더를 연결하면 일정이 구글에도 들어가요"));
+        if (!host.HasNaverCalendar) links.Children.Add(U.Btn("네이버 연결", () => { _committing = true; SafeClose(); _host.OpenSettings("naver"); }, "GhostPill", "네이버 캘린더를 연결하면 일정이 네이버에도 들어가요"));
+        DockPanel.SetDock(links, Dock.Right);
+        destRow.Children.Add(links);
         destRow.Children.Add(_dest);
         stack.Children.Add(destRow);
 
         _target = U.OptCombo(Array.Empty<Opt>(), null, "PillCombo");
         _target.MinWidth = 210;
         _target.MaxWidth = 300;
+        _target2 = U.OptCombo(Array.Empty<Opt>(), null, "PillCombo");
+        _target2.MinWidth = 120;
+        _target2.MaxWidth = 170;
         var bottom = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
         var detail = U.Btn("자세히", Detail, "Ghost", "편집 창에서 이어서 쓰기");
         var commit = U.Btn("넣기", () => Commit(), "Primary");
@@ -132,10 +133,11 @@ internal sealed class QuickAddWindow : Window
         bottom.Children.Add(buttons);
         var where = _where = U.T("넣을 곳", 12.5, FontWeights.Medium, Theme.Brush(Theme.Sub));
         where.Margin = new Thickness(2, 0, 8, 0);
-        bottom.Children.Add(U.H(where, _target));
+        _where2 = U.T("네이버", 12.5, FontWeights.Medium, Theme.Brush(Theme.Sub));
+        _where2.Margin = new Thickness(10, 0, 8, 0);
+        bottom.Children.Add(U.H(where, _target, _where2, _target2));
         stack.Children.Add(bottom);
-        _targetsForTodo = !todo;   // FillTargets가 처음 한 번은 꼭 채우게
-        FillTargets(todo);
+        FillTargets(first);
 
         Content = U.Floating(new Border
         {
@@ -153,6 +155,7 @@ internal sealed class QuickAddWindow : Window
         };
         _draftTimer.Tick += (_, _) => { _draftTimer.Stop(); KeepDraft(); };
         _target.SelectionChanged += (_, _) => { if (!_fillingTargets) UpdatePreview(); };
+        _target2.SelectionChanged += (_, _) => { if (!_fillingTargets) UpdatePreview(); };
         _box.PreviewKeyDown += async (_, e) =>
         {
             if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && _hasAi) { e.Handled = true; await AiParse(); }
@@ -163,9 +166,10 @@ internal sealed class QuickAddWindow : Window
             if (e.Key != Key.Escape) return;
             e.Handled = true;
             if (_target.IsDropDownOpen) _target.IsDropDownOpen = false;
+            if (_target2.IsDropDownOpen) _target2.IsDropDownOpen = false;
             else SafeClose();
         };
-        Deactivated += (_, _) => { if (IsLoaded && !_committing && !_target.IsDropDownOpen) SafeClose(); };
+        Deactivated += (_, _) => { if (IsLoaded && !_committing && !_target.IsDropDownOpen && !_target2.IsDropDownOpen) SafeClose(); };
         Closing += (_, _) => _closing = true;
         Closed += (_, _) =>
         {
@@ -186,37 +190,43 @@ internal sealed class QuickAddWindow : Window
     /// <summary>할 일에 날짜를 붙일지 — 날짜를 썼거나 반복이거나, 오늘이 아닌 날짜 칸에서 열었을 때</summary>
     private bool TodoHasDate(QuickResult r) => r.DateGiven || r.Recurrence != null || _baseDate != DateOnly.FromDateTime(DateTime.Today);
 
-    /// <summary>지금 넣을 종류: 날짜 칸 메모는 그대로, 아니면 고른 쪽(안 골랐으면 쓴 글로 알아낸 쪽)</summary>
-    private QuickKind KindOf(QuickResult r) => r.Kind == QuickKind.Memo ? QuickKind.Memo : _forced ?? r.Kind;
+    /// <summary>넣을 곳: 누른 곳, 안 눌렀으면 쓴 글로 ("할일 …"이면 내 할 일, 아니면 기본 넣을 곳)</summary>
+    private string DestOf(QuickResult r) => _destSel ?? (r.Kind == QuickKind.Todo ? AppHost.DestTodo : _host.DefaultDestination());
 
-    /// <summary>넣을 곳 목록 — 일정이면 구글 달력 + '깃털에만' 분류, 할 일이면 분류</summary>
-    private void FillTargets(bool? forTodo = null)
+    /// <summary>지금 넣을 종류: 날짜 칸 메모는 그대로, 내 할 일이면 할 일, 아니면 일정</summary>
+    private QuickKind KindOf(QuickResult r) =>
+        r.Kind == QuickKind.Memo ? QuickKind.Memo : DestOf(r) == AppHost.DestTodo ? QuickKind.Todo : QuickKind.Event;
+
+    /// <summary>넣을 곳에 맞는 달력·분류로 고르기 칸을 채움 ('구글+네이버'면 칸 두 개)</summary>
+    private void FillTargets(string dest)
     {
-        bool todo = forTodo ?? (_forced == QuickKind.Todo || (_forced == null && Parse().Kind == QuickKind.Todo));
-        if (todo == _targetsForTodo && _target.Items.Count > 0) return;
-        _targetsForTodo = todo;
+        if (dest == _destShown && _target.Items.Count > 0) return;
+        _destShown = dest;
         _fillingTargets = true;
+        bool both = dest == AppHost.DestBoth;
+        var main = dest is AppHost.DestTodo ? AppHost.DestLocal : both ? AppHost.DestGoogle : dest;
         var prev = U.Val<string>(_target);
-        List<Opt> items;
-        string def;
-        if (todo)
-        {
-            items = _host.Store.Live<CategoryItem>().OrderBy(c => c.Order)
-                .Select(c => new Opt { Label = c.Name, Value = "cat:" + c.Id, Dot = Theme.Brush(c.Color) }).ToList();
-            if (items.Count == 0) items.Add(new Opt { Label = "개인", Value = "cat:" + CategoryItem.Personal, Dot = Theme.Brush(Theme.Accent) });
-            def = prev != null && prev.StartsWith("cat:") ? prev : "cat:" + _host.Settings.DefaultCategoryId;
-            _where.Text = "분류";
-            _target.ToolTip = "할 일의 분류 (#분류를 쓰면 그 분류로)";
-        }
-        else
-        {
-            items = _host.EventTargets();
-            def = _host.DefaultEventTarget();
-            _where.Text = "넣을 곳";
-            _target.ToolTip = "'구글 캘린더'는 구글과 함께 맞춰지고, '깃털에만'은 구글에 올리지 않아요";
-        }
+        var items = _host.TargetsOf(main);
+        var def = prev != null && items.Any(o => (string?)o.Value == prev) ? prev
+            : dest == AppHost.DestTodo ? "cat:" + _host.Settings.DefaultCategoryId : _host.DefaultTargetOf(main);
         if (!items.Any(t => (string?)t.Value == def)) def = (string)items.First().Value!;
         U.FillOpts(_target, items, def);
+        _where.Text = dest switch { AppHost.DestGoogle or AppHost.DestBoth => "구글", AppHost.DestNaver => "네이버", _ => "분류" };
+        _target.ToolTip = dest switch
+        {
+            AppHost.DestTodo => "할 일의 분류 (#분류를 쓰면 그 분류로)",
+            AppHost.DestLocal => "일정의 분류 (#분류를 쓰면 그 분류로)",
+            _ => "넣을 달력",
+        };
+        _where2.Visibility = _target2.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        _target.MinWidth = both ? 120 : 210;
+        _target.MaxWidth = both ? 170 : 300;
+        if (both)
+        {
+            var n = _host.TargetsOf(AppHost.DestNaver);
+            var prev2 = U.Val<string>(_target2);
+            U.FillOpts(_target2, n, prev2 != null && n.Any(o => (string?)o.Value == prev2) ? prev2 : _host.DefaultTargetOf(AppHost.DestNaver));
+        }
         _fillingTargets = false;
     }
 
@@ -275,10 +285,11 @@ internal sealed class QuickAddWindow : Window
         }
         var r = Parse();
         var kind = KindOf(r);
+        var dest = DestOf(r);
         // 고르기 단추를 아직 안 눌렀으면 쓴 글에 맞춰 따라감 ("할일 …" → 내 할 일)
-        if (_forced == null && kind != QuickKind.Memo && _dest.Tag is Action<int> paint) paint(kind == QuickKind.Todo ? 1 : 0);
+        if (_destSel == null && kind != QuickKind.Memo && _dest.Tag is Action<int> paint && _destKeys.IndexOf(dest) is int di and >= 0) paint(di);
         ((FrameworkElement)_dest.Parent).Visibility = kind == QuickKind.Memo ? Visibility.Collapsed : Visibility.Visible;
-        if (kind != QuickKind.Memo) FillTargets(kind == QuickKind.Todo);
+        if (kind != QuickKind.Memo) FillTargets(dest);
         var today = DateOnly.FromDateTime(DateTime.Today);
         var titleLine = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Theme.Brush(Theme.Ink), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 8) };
         titleLine.Inlines.Add(new Run("→  ") { Foreground = Theme.Brush(Theme.Accent) });
@@ -308,12 +319,16 @@ internal sealed class QuickAddWindow : Window
         var catId = _host.CategoryIdByName(r.Category);
         var cat = catId != null ? _host.Store.Get<CategoryItem>(catId) : null;
         var tgt = U.Val<string>(_target) ?? "";
-        bool wantGoogle = tgt.StartsWith("g:") && kind == QuickKind.Event;
+        bool wantGoogle = (tgt.StartsWith("g:") || dest == AppHost.DestBoth) && kind == QuickKind.Event;
         bool toGoogle = wantGoogle && GoogleRrule.Supported(r.Recurrence);
         if (kind != QuickKind.Memo)
         {
-            if (toGoogle) chips.Children.Add(U.EmoChip(Emo.Sync, "구글 캘린더 · " + ((_target.SelectedItem as Opt)?.Label.Split(" · ")[0] ?? ""), Theme.AccentDeep, Theme.AccentSoft));
-            else if (wantGoogle) chips.Children.Add(U.EmoChip(Emo.Moon, "음력 반복은 구글에 못 넣어 깃털에만 넣어요", Theme.Hex("#9A5B00"), Theme.WarnSoft));
+            var calName = (_target.SelectedItem as Opt)?.Label ?? "";
+            if (toGoogle && dest == AppHost.DestBoth)
+                chips.Children.Add(U.EmoChip(Emo.Link, $"구글+네이버 · {calName} / {(_target2.SelectedItem as Opt)?.Label}", Theme.AccentDeep, Theme.AccentSoft));
+            else if (toGoogle)
+                chips.Children.Add(U.EmoChip(Emo.Sync, $"{(dest == AppHost.DestNaver ? "네이버" : "구글")} 캘린더 · {calName}", Theme.AccentDeep, Theme.AccentSoft));
+            else if (wantGoogle) chips.Children.Add(U.EmoChip(Emo.Moon, "음력 반복은 구글·네이버에 못 넣어 깃털에만 넣어요", Theme.Hex("#9A5B00"), Theme.WarnSoft));
             if (!toGoogle)
             {
                 // 깃털에만 넣는 일정·할 일: #분류가 먼저, 없으면 고른 분류
@@ -356,7 +371,9 @@ internal sealed class QuickAddWindow : Window
     {
         var r = Parse();
         var kind = KindOf(r);
+        var dest = DestOf(r);
         var target = U.Val<string>(_target);
+        var target2 = _target2.Visibility == Visibility.Visible ? U.Val<string>(_target2) : null;
         var catId = _host.CategoryIdByName(r.Category);
         var repeat = r.Recurrence != null ? RecurrencePresets.KeyOf(r.Recurrence) : null;
         _committing = true;
@@ -369,7 +386,7 @@ internal sealed class QuickAddWindow : Window
         else
         {
             var d = EventEditorWindow.HandoffDraft(_host, r.Title, r.Date, r.Start, repeat, r.IsDeadline, null,
-                catId != null && (target == null || !target.StartsWith("g:")) ? "cat:" + catId : target);
+                catId != null && (target == null || !target.StartsWith("g:")) ? "cat:" + catId : target, dest, target2);
             if (r.Start is TimeOnly s && r.End is TimeOnly e && e > s) d.Fields["et"] = e.ToString("HH:mm");
             EventEditorWindow.ShowHandoff(_host, d, null);
         }
@@ -382,6 +399,8 @@ internal sealed class QuickAddWindow : Window
         _committing = true;
         var catId = _host.CategoryIdByName(r.Category);
         var target = U.Val<string>(_target) ?? "cat:" + _host.Settings.DefaultCategoryId;
+        var dest = DestOf(r);
+        var target2 = dest == AppHost.DestBoth ? U.Val<string>(_target2) : null;
         try
         {
             switch (KindOf(r))
@@ -405,23 +424,26 @@ internal sealed class QuickAddWindow : Window
                     var end = r.Start == null ? start.AddDays(1) : r.End is TimeOnly e ? r.Date.ToDateTime(e) : start.AddHours(1);
                     if (end <= start) end = start.AddHours(1);
                     bool google = target.StartsWith("g:") && GoogleRrule.Supported(r.Recurrence);
-                    if (google)
+                    var svc = dest == AppHost.DestBoth && target2 != null ? "구글·네이버" : dest == AppHost.DestNaver ? "네이버" : "구글";
+                    var draft = new GoogleEventDraft { Summary = r.Title, Start = start, End = end, AllDay = r.Start == null, Recurrence = r.Recurrence };
+                    if (google && dest == AppHost.DestBoth && target2 != null)
+                    {
+                        _host.RememberTarget(AppHost.DestBoth, target);
+                        _host.RememberTarget(AppHost.DestBoth, target2);
+                        SafeClose();
+                        // '마감'은 구글·네이버에 없는 개념이라 깃털 쪽 덧붙임으로 남김 (양쪽에)
+                        await _host.CreateBothAsync(target, target2, draft, null, null, r.IsDeadline);
+                    }
+                    else if (google)
                     {
                         var t = target[2..];
                         int bar = t.IndexOf('|');
-                        _host.Settings.LastEventTarget = target;
+                        _host.RememberTarget(dest, target);
                         SafeClose();
-                        var created = await _host.Google.CreateAsync(t[..bar], t[(bar + 1)..], new GoogleEventDraft
-                        {
-                            Summary = r.Title, Start = start, End = end, AllDay = r.Start == null, Recurrence = r.Recurrence,
-                        }, CancellationToken.None);
+                        var created = await _host.Google.CreateAsync(t[..bar], t[(bar + 1)..], draft, CancellationToken.None);
                         // '마감'은 구글에 없는 개념이라 깃털 쪽 덧붙임으로 남김 (아직 못 올렸으면 올라갈 때 새 키로 옮겨 붙음)
                         if (r.IsDeadline && created != null)
-                            _host.Store.Save(new AnnotationItem
-                            {
-                                Id = AnnotationItem.IdFor(created.Key), GoogleKey = created.Key, IsDeadline = true,
-                                CachedTitle = r.Title, CachedDate = r.Date,
-                            });
+                            _host.SaveAnnotation(created.Key, null, null, true, r.Title, r.Date);
                     }
                     else
                     {
@@ -432,9 +454,8 @@ internal sealed class QuickAddWindow : Window
                             Reminders = r.Start == null || _host.Settings.DefaultEventReminder < 0 ? new List<int>() : new List<int> { _host.Settings.DefaultEventReminder },
                         });
                     }
-                    _host.Settings.QuickAddTarget = target;
-                    _host.SaveSettings();
-                    _host.Toast((r.IsDeadline ? "마감을 " : "일정을 ") + (google ? "구글 캘린더에 넣었어요" : "넣었어요"), r.Title + "\n" + r.DescribeWhen(), () => _host.OpenDay(r.Date));
+                    if (!google && dest == AppHost.DestLocal) _host.RememberTarget(AppHost.DestLocal, null);
+                    _host.Toast((r.IsDeadline ? "마감을 " : "일정을 ") + (google ? $"{svc} 캘린더에 넣었어요" : "넣었어요"), r.Title + "\n" + r.DescribeWhen(), () => _host.OpenDay(r.Date));
                     break;
             }
             _host.Calendar?.GoTo(r.Date);

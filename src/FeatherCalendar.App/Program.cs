@@ -344,6 +344,13 @@ internal static class Smoke
                 new GoogleCalendarInfo { Id = "biz@group.calendar.google.com", Name = "기술사업팀", AccessRole = "writer", Color = "#33B679" },
             },
         });
+        // 네이버도 연결된 모양 (주고받지는 않음) — 넣을 곳: 내 할 일 · 구글 · 네이버 · 구글+네이버
+        host.Settings.GoogleAccounts.Add(new GoogleAccountInfo
+        {
+            Email = "naver:featherx", Provider = "naver",
+            Calendars = { new GoogleCalendarInfo { Id = "/caldav/featherx/calendar/1/", Name = "내 캘린더", Primary = true, AccessRole = "owner", Color = "#03C75A" } },
+        });
+        log.AppendLine("넣을 곳: " + string.Join(" · ", host.Destinations().Select(d => d.Label)) + $" (기본 {host.DefaultDestination()})");
         log.AppendLine($"새 일정 기본 자리: {host.DefaultEventTarget()} · 깃털에만 있는 일정 {host.LocalOnlyEvents().Count}개");
         log.AppendLine("창 여는 중…");
         Progress(Path.Combine(outDir, "x"), log);
@@ -401,12 +408,26 @@ internal static class Smoke
         // 설정의 다른 쪽
         var settings = Application.Current.Windows.OfType<SettingsWindow>().FirstOrDefault();
         if (settings != null)
-            foreach (var page in new[] { "google", "sync", "alarm", "privacy" })
+            foreach (var page in new[] { "google", "naver", "sync", "alarm", "privacy" })
             {
                 settings.Go(page);
                 DoEvents();
                 ok &= Save((Visual)settings.Content, settings.Width, settings.Height, Path.Combine(outDir, $"{n++}-settings-{page}.png"), log);
             }
+        // 네이버 연결 따라 하기 안내 — 장면마다
+        NaverGuideWindow.Still = true;
+        NaverGuideWindow.Open(host);
+        var guide = Application.Current.Windows.OfType<NaverGuideWindow>().FirstOrDefault();
+        if (guide != null)
+        {
+            for (int i = 0; i < guide.SceneCount; i++)
+            {
+                guide.ShowScene(i);
+                DoEvents();
+                ok &= Save((Visual)guide.Content, guide.Width, guide.ActualHeight > 100 ? guide.ActualHeight : guide.Height, Path.Combine(outDir, $"{n++}-naver-guide-{i + 1}.png"), log);
+            }
+            guide.Close();
+        }
         // 5) 메모지
         foreach (Window w in Application.Current.Windows)
             if (w is NoteWindow nw && nw.Content is Visual nv)
