@@ -26,11 +26,10 @@
         <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
         <RemoveFolder Id="RmInstall" Directory="INSTALLFOLDER" On="uninstall" />
       </Component>
-      <Component Id="Fonts" Directory="FontsDir" Guid="F237C186-D95A-4D5A-979B-4AC7B0C7C802">
-        <File Id="PtRegular" Source="$(var.SrcDir)\fonts\Pretendard-Regular.otf" KeyPath="no" />
-        <File Id="PtMedium" Source="$(var.SrcDir)\fonts\Pretendard-Medium.otf" KeyPath="no" />
-        <File Id="PtSemiBold" Source="$(var.SrcDir)\fonts\Pretendard-SemiBold.otf" KeyPath="no" />
-        <File Id="PtLicense" Source="$(var.SrcDir)\fonts\Pretendard-LICENSE.txt" KeyPath="no" />
+      <Component Id="Fonts" Directory="FontsDir" Guid="BFEAE10C-D15E-461E-BD05-18EBA8DCDD0A">
+        <File Id="NgRegular" Source="$(var.SrcDir)\fonts\NanumGothic.ttf" KeyPath="no" />
+        <File Id="NgBold" Source="$(var.SrcDir)\fonts\NanumGothicBold.ttf" KeyPath="no" />
+        <File Id="NgLicense" Source="$(var.SrcDir)\fonts\NanumGothic-LICENSE.txt" KeyPath="no" />
         <File Id="PlExtraBold" Source="$(var.SrcDir)\fonts\Paperlogy-8ExtraBold.ttf" KeyPath="no" />
         <File Id="PlLicense" Source="$(var.SrcDir)\fonts\Paperlogy-LICENSE.txt" KeyPath="no" />
         <RegistryValue Root="HKCU" Key="Software\FeatherCalendar" Name="Fonts" Type="integer" Value="1" KeyPath="yes" />

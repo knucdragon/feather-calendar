@@ -55,14 +55,16 @@ internal static class Theme
     {
         var fontsDir = Path.Combine(AppContext.BaseDirectory, "fonts") + Path.DirectorySeparatorChar;
         var baseUri = new Uri(fontsDir);
-        bool hasPretendard = File.Exists(Path.Combine(fontsDir, "Pretendard-Regular.otf"));
+        // 본문: 나눔고딕 — 작은 글씨를 화면 칸에 맞춰 주는 힌팅이 들어 있어 윈도 100% 화면에서도 또렷함
+        // (프리텐다드는 힌팅이 없어 12~13px 한글이 흐려 보였음. 2026.12 실제 화면 비교로 고름)
+        bool hasNanum = File.Exists(Path.Combine(fontsDir, "NanumGothic.ttf"));
         bool hasPaperlogy = File.Exists(Path.Combine(fontsDir, "Paperlogy-8ExtraBold.ttf"));
-        Body = hasPretendard
-            ? new FontFamily(baseUri, "./#Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
-            : new FontFamily("Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic");
+        Body = hasNanum
+            ? new FontFamily(baseUri, "./#NanumGothic, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
+            : new FontFamily("NanumGothic, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic");
         // ☐·☑ 같은 기호가 그림 글꼴(검은 네모)로 섞여 나오지 않게 기호 글꼴을 먼저 씀
         Title = hasPaperlogy
-            ? new FontFamily(baseUri, "./#Paperlogy, ./#Pretendard, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
+            ? new FontFamily(baseUri, "./#Paperlogy, ./#NanumGothic, Segoe UI Symbol, Segoe UI Emoji, Malgun Gothic")
             : Body;
 
         var app = Application.Current;

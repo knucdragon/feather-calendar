@@ -46,7 +46,7 @@ internal sealed class ToastWindow : Window
         Width = 372;
         FontFamily = Theme.Body;
         UseLayoutRounding = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
         var em = emoji ?? GuessEmoji(title);
         var icon = new Border

@@ -59,7 +59,7 @@ internal sealed class QuickAddWindow : Window
         FontFamily = Theme.Body;
         FontSize = 13;
         UseLayoutRounding = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         WindowStartupLocation = WindowStartupLocation.Manual;
         var wa = SystemParameters.WorkArea;
         Left = wa.Left + (wa.Width - Width) / 2;

@@ -43,7 +43,7 @@ internal static class Popover
         TextElement.SetFontFamily(card, Theme.Body);
         TextElement.SetFontSize(card, 13);
         TextElement.SetForeground(card, Theme.Brush(Theme.Ink));
-        TextOptions.SetTextFormattingMode(card, TextFormattingMode.Display);
+        TextOptions.SetTextFormattingMode(card, TextFormattingMode.Ideal);
         return card;
     }
 

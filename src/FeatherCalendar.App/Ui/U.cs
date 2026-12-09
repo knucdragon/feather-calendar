@@ -578,7 +578,8 @@ internal class FeatherWindow : Window
         Background = Theme.Brush(Theme.Back);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        // 나눔고딕 + Ideal: 글자 모양을 고르게 유지 (Display보다 또렷하다고 실제 화면 비교로 고름)
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
             CaptionHeight = 46, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1),

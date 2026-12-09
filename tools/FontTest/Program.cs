@@ -61,6 +61,7 @@ public static class Program
         new("⑤ 맑은 고딕 · Display", new FontFamily("Malgun Gothic"), TextFormattingMode.Display, FontWeights.Normal),
         new("⑥ Pretendard OTF Medium · Display", F("./#Pretendard, Malgun Gothic"), TextFormattingMode.Display, FontWeights.Medium),
         new("⑦ Pretendard OTF · Display · 글자 0.5 크게", F("./#Pretendard, Malgun Gothic"), TextFormattingMode.Display, FontWeights.Normal, 0.5),
+        new("⑧ 나눔고딕 · Ideal (고른 것)", F("./#NanumGothic, Malgun Gothic"), TextFormattingMode.Ideal, FontWeights.Normal),
     };
 
     static UIElement Sample(Variant v, bool label = true)

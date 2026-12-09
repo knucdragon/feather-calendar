@@ -683,7 +683,7 @@ internal sealed class SettingsWindow : FeatherWindow
         about.Children.Add(U.V(
             new TextBlock { Text = $"깃털 캘린더 {AppHost.Version}", FontFamily = Theme.Title, FontWeight = FontWeights.ExtraBold, FontSize = 17, Foreground = Theme.Brush(Theme.Ink) },
             U.Sub($"자료 폴더: {_host.DataDir}\n이 PC: {S.DeviceName} ({S.DeviceId}) · 저장된 항목 {_host.Store.Count}개", 12),
-            U.Sub("글꼴: Pretendard·Paperlogy (SIL OFL 1.1) · 그림: 토스페이스", 12)));
+            U.Sub("글꼴: 나눔고딕·Paperlogy (SIL OFL 1.1) · 그림: 토스페이스", 12)));
         p.Children.Add(Group(about));
     }
 }

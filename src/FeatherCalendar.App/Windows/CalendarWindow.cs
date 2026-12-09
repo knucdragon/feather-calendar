@@ -41,7 +41,7 @@ internal sealed class CalendarWindow : Window
         FontFamily = Theme.Body;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
         Content = _root;
         AllowDrop = true;
         SourceInitialized += (_, _) =>
