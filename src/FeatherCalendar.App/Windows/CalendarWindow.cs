@@ -653,12 +653,13 @@ internal sealed class CalendarWindow : Window
         };
         // 자주 쓰는 값 바로 고르기
         var presets = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-        foreach (var (label, v) in new[] { ("또렷하게 0%", 0), ("살짝 15%", 15), ("반쯤 40%", 40), ("많이 65%", 65) })
+        foreach (var (label, tip, v) in new[] { ("0%", "또렷하게 (비치지 않음)", 0), ("15%", "살짝 비침", 15), ("40%", "반쯤 비침", 40), ("65%", "많이 비침", 65) })
         {
-            var b = U.Btn(label, () => slider.Value = v, "GhostPill");
-            b.FontSize = 12;
-            b.Padding = new Thickness(9, 4, 9, 4);
-            b.Margin = new Thickness(0, 0, 5, 0);
+            var b = U.Btn(label, () => slider.Value = v, "SoftPill", tip);
+            b.FontSize = 12.5;
+            b.MinWidth = 58;
+            b.Padding = new Thickness(10, 5, 10, 5);
+            b.Margin = new Thickness(4, 0, 4, 0);
             presets.Children.Add(b);
         }
         var note = new TextBlock
