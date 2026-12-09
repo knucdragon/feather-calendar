@@ -51,9 +51,41 @@ internal static class Emo
         }
     }
 
+    // 새 스킨(정돈·칸)에서 작은 그림(단추·메뉴·칸 제목)은 윈도 기본 단색 선 아이콘으로 그림 — 글자색을 따라가고 또렷함.
+    // 큰 그림(인사·빈 화면·설정 쪽 머리·마스코트)은 토스페이스 그대로
+    // 글자 번호는 마이크로소프트 'Segoe MDL2 Assets' 아이콘 목록에서 확인한 것만 씀
+    private static readonly Dictionary<string, char> Glyphs = new()
+    {
+        [Calendar] = '\uE787', [Spiral] = '\uE787', [Search] = '\uE721', [Memo] = '\uE70B', [Monkey] = '\uE72E', [Cloud] = '\uE753',
+        [Gear] = '\uE713', [Alarm] = '\uE823', [Warn] = '\uE7BA', [Check] = '\uE73E', [Repeat] = '\uE8EE', [Bell] = '\uEA8F',
+        [Pin] = '\uE707', [Crayon] = '\uE7E6', [Clip] = '\uE723', [Trash] = '\uE74D', [Clock] = '\uE823', [Pencil] = '\uE70F',
+        [Floppy] = '\uE74E', [Lock] = '\uE72E', [Sparkles] = '\uE734', [Desktop] = '\uE7F4', [Eye] = '\uE890', [Dividers] = '\uE8F1',
+        [Sync] = '\uE895', [Bulb] = '\uEA80', [Hourglass] = '\uE916', [Pushpin] = '\uE718', [Label] = '\uE8EC', [Link] = '\uE71B',
+        [Plus] = '\uE710', [Phone] = '\uE8EA', [Key] = '\uE8D7', [Speech] = '\uE8BD', [Return] = '\uE7A7', [Star] = '\uE734',
+        [Inbox] = '\uE715', [Seedling] = '\uE8BE', [Laptop] = '\uE7F8', [House] = '\uE80F', [Work] = '\uE821', [Moon] = '\uE708',
+        [Sun] = '\uE706', [SunCloud] = '\uE706', [Clipboard] = '\uE77F', [Shield] = '\uEA18', [Mouse] = '\uE962', [LockKey] = '\uE8D7',
+    };
+    private static FontFamily? _iconFont;
+    private static FontFamily IconFont => _iconFont ??= new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    /// <summary>이 크기·이름이면 단색 선 아이콘으로 그리는지</summary>
+    public static bool IsGlyph(string name, double size) => Theme.Modern && size <= 24 && Glyphs.ContainsKey(name);
+
+    /// <summary>단색 선 아이콘 (글자색을 따라감)</summary>
+    private static FrameworkElement Glyph(char g, double size, string? tip) => new Border
+    {
+        Width = size, Height = size, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent,
+        Child = new TextBlock
+        {
+            Text = g.ToString(), FontFamily = IconFont, FontSize = Math.Max(8, Math.Round(size * 0.86)),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        },
+    };
+
     /// <summary>그림 하나 (없으면 빈 자리)</summary>
     public static FrameworkElement Img(string name, double size, string? tip = null)
     {
+        if (IsGlyph(name, size)) return Glyph(Glyphs[name], size, tip);
         var src = Src(name);
         if (src == null) return new Border { Width = size, Height = size, ToolTip = tip };
         var img = new Image { Source = src, Width = size, Height = size, Stretch = Stretch.Uniform, ToolTip = tip, VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
@@ -67,6 +99,7 @@ internal static class Emo
         var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var img = Img(name, size);
         img.Margin = new Thickness(0, 0, 6, 0);
+        if (fg != null) TextElement.SetForeground(img, fg);
         p.Children.Add(img);
         var t = new TextBlock { Text = text, FontSize = fontSize, VerticalAlignment = VerticalAlignment.Center };
         if (weight != null) t.FontWeight = weight.Value;

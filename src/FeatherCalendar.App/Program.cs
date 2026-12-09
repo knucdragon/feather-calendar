@@ -310,6 +310,20 @@ internal static class Smoke
         cal.ForcePalette(Pal.DarkPal);
         cal.Render();
         ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "1b-big-dark.png"), log, dark: true);
+        // 다른 스킨 (칸 · 처음 모양) — 큰 달력만 바꿔 찍고 다시 기본(정돈)으로
+        log.AppendLine("스킨: " + host.Settings.Skin);
+        foreach (var (kind, file) in new[] { (SkinKind.Tiles, "1c-big-tiles.png"), (SkinKind.Classic, "1d-big-classic.png") })
+        {
+            Theme.ApplySkin(kind);
+            cal.ForcePalette(Pal.Light);
+            cal.Render();
+            ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, file), log);
+        }
+        Theme.ApplySkin(SkinKind.Classic);
+        cal.ForcePalette(Pal.DarkPal);
+        cal.Render();
+        ok &= Save((Visual)cal.Content, 1500, 900, Path.Combine(outDir, "1e-big-classic-dark.png"), log, dark: true);
+        Theme.ApplySkin(Theme.ParseSkin(host.Settings.Skin));
         cal.ForcePalette(Pal.Light);
         host.Settings.PrivacyOn = true;
         cal.Render();

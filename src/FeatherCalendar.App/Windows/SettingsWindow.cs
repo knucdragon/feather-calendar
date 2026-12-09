@@ -109,7 +109,7 @@ internal sealed class SettingsWindow : FeatherWindow
         var v = new StackPanel();
         foreach (var i in items) v.Children.Add(i);
         var c = U.Card(v, 16);
-        c.Background = Theme.Brush("#FFFDF9");
+        c.Background = Theme.Brush(Theme.GroupBack);
         c.Margin = new Thickness(0, 0, 0, 14);
         return c;
     }
@@ -141,9 +141,90 @@ internal sealed class SettingsWindow : FeatherWindow
     }
 
     // ───────────── 화면 ─────────────
+    /// <summary>스킨 고르기: 미리 보기 그림 세 장 — 누르면 바로 바뀜</summary>
+    private FrameworkElement SkinPicker()
+    {
+        var current = Theme.ParseSkin(S.Skin);
+        var row = new UniformGrid { Columns = 3 };
+        foreach (var (kind, name, desc) in new[]
+                 {
+                     (SkinKind.Clean, "정돈", "칸 없이 주마다 가는 선 · 색은 오늘과 일정에만"),
+                     (SkinKind.Tiles, "칸", "옅은 회색 칸 하나로 통일 · 그림 대신 단색 아이콘"),
+                     (SkinKind.Classic, "처음 모양", "베이지 종이 · 주말 칸 색 · 토스페이스 그림"),
+                 })
+        {
+            bool on = kind == current;
+            var k = kind;
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(14), Padding = new Thickness(10), Margin = new Thickness(0, 0, 8, 0), Cursor = Cursors.Hand,
+                Background = Theme.Brush(Theme.Surface), BorderThickness = new Thickness(on ? 2 : 1),
+                BorderBrush = Theme.Brush(on ? Theme.Accent : Theme.LineStrong), ToolTip = on ? "지금 쓰는 스킨" : "누르면 바로 바뀌어요",
+                Child = U.V(SkinPreview(kind),
+                    new TextBlock { Text = name + (on ? "  ✓" : ""), FontSize = 13.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 8, 0, 2), Foreground = Theme.Brush(on ? Theme.AccentDeep : Theme.Ink) },
+                    U.Sub(desc, 11.5)),
+            };
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                if (k == Theme.ParseSkin(S.Skin)) return;
+                _host.SetSkin(Theme.SkinKey(k));
+                // 설정 창도 새 모양으로 다시 엶 (같은 쪽)
+                var page = _current;
+                Dispatcher.BeginInvoke(new Action(() => { Close(); SettingsWindow.Open(_host, page); }));
+            };
+            row.Children.Add(card);
+        }
+        var hint = U.Hint("달력과 설정 창은 바로 바뀌어요. 이미 열려 있는 다른 창은 다시 열면 바뀌어요.");
+        return U.V(row, hint);
+    }
+
+    /// <summary>스킨 미리 보기 (작은 달력 그림)</summary>
+    private static FrameworkElement SkinPreview(SkinKind k)
+    {
+        string paper = k == SkinKind.Classic ? "#FFFCF6" : "#FFFFFF";
+        var g = new Grid { Height = 74, Margin = new Thickness(0) };
+        var bg = new Border { CornerRadius = new CornerRadius(9), Background = Theme.Brush(paper), BorderBrush = Theme.Brush(k == SkinKind.Classic ? "#ECE6DC" : "#E5E8EB"), BorderThickness = new Thickness(1) };
+        g.Children.Add(bg);
+        var grid = new UniformGrid { Columns = 5, Rows = 3, Margin = new Thickness(6, 8, 6, 6) };
+        for (int i = 0; i < 15; i++)
+        {
+            int col = i % 5;
+            bool today = i == 7;
+            string? fill = k switch
+            {
+                SkinKind.Classic => today ? "#E9EDFF" : col == 0 ? "#FBEDEA" : col == 4 ? "#EEF0F6" : "#F6F2EA",
+                SkinKind.Tiles => today ? "#EEF1FE" : "#F4F5F7",
+                _ => today ? "#EEF1FE" : null,
+            };
+            var cell = new Border
+            {
+                Margin = new Thickness(k == SkinKind.Clean ? 0 : 1.5), CornerRadius = new CornerRadius(k == SkinKind.Clean ? 0 : 4),
+                Background = fill != null ? Theme.Brush(fill) : Brushes.Transparent,
+                BorderBrush = Theme.Brush("#EBEDF0"), BorderThickness = new Thickness(0, 0, 0, k == SkinKind.Clean ? 1 : 0),
+            };
+            // 날짜 점 + 일정 막대
+            var dot = new Border
+            {
+                Width = 5, Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(3, 3, 0, 0),
+                Background = Theme.Brush(today ? "#4F6BED" : col == 0 ? (k == SkinKind.Classic ? "#EE5A5F" : "#F04452") : "#B0B8C1"),
+            };
+            var bar = new Border
+            {
+                Height = 3, Width = 14, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(3, 0, 0, 4),
+                Background = Theme.Brush(i % 3 == 1 ? "#4285F4" : i % 4 == 2 ? "#F06292" : "#00FFFFFF"),
+            };
+            cell.Child = new Grid { Children = { dot, bar } };
+            grid.Children.Add(cell);
+        }
+        g.Children.Add(grid);
+        return g;
+    }
+
     private void PageView(StackPanel p)
     {
         p.Children.Add(U.PageHead(Emo.Desktop, "화면", "바탕화면 달력의 모양과 보이는 것을 정해요"));
+        p.Children.Add(GroupTitle("스킨"));
+        p.Children.Add(Group(SkinPicker()));
         var mode = U.Combo(new List<(string, WidgetMode)> { ("큰 달력", WidgetMode.Big), ("작은 위젯", WidgetMode.Mini) }, S.Mode);
         mode.SelectionChanged += (_, _) =>
         {

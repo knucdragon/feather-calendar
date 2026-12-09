@@ -418,7 +418,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
     private FrameworkElement FinalStage()
     {
         var card = U.Card(_form.View, 18);
-        card.Background = Theme.Brush("#FFFDF9");
+        card.Background = Theme.Brush(Theme.GroupBack);
         card.VerticalAlignment = VerticalAlignment.Top;
         var mascot = Emo.Img(Emo.MascotCheer, 92);
         mascot.VerticalAlignment = VerticalAlignment.Bottom;

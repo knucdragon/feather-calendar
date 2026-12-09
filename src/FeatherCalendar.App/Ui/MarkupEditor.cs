@@ -50,7 +50,7 @@ internal sealed class MarkupEditor : DockPanel
             var frame = new Border
             {
                 CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), BorderBrush = Theme.Brush(Theme.LineStrong),
-                Background = Theme.Brush("#FFFDF9"), Padding = new Thickness(2), Child = _box,
+                Background = Theme.Brush(Theme.GroupBack), Padding = new Thickness(2), Child = _box,
             };
             _box.GotKeyboardFocus += (_, _) => frame.BorderBrush = Theme.Brush(Theme.Accent);
             _box.LostKeyboardFocus += (_, _) => frame.BorderBrush = Theme.Brush(Theme.LineStrong);

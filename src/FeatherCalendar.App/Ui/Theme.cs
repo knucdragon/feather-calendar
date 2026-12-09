@@ -4,16 +4,41 @@ using System.Windows.Markup;
 namespace FeatherCalendar.App.Ui;
 
 /// <summary>바탕화면 달력 색 묶음 — 밝은 종이 / 어두운 종이 (바탕화면 밝기에 맞춰 자동으로 고름)</summary>
+/// <summary>스킨: 처음 모양(베이지 칸) · 정돈(선만) · 칸(옅은 회색 칸)</summary>
+internal enum SkinKind { Classic, Clean, Tiles }
+
 internal sealed record Pal(
     bool Dark, Color Paper, Color Tile, Color Ink, Color Sub, Color Faint, Color Line, Color Accent, Color AccentSoft,
     Color Holiday, Color Saturday, Color Warn, Color Ok, Color Panel, Color Btn, Color BtnLine)
 {
-    public static readonly Pal Light = new(false,
+    /// <summary>어느 스킨의 색인지 (칸 모양·그림도 이것으로 가름)</summary>
+    public SkinKind Kind { get; init; } = SkinKind.Classic;
+    public bool Modern => Kind != SkinKind.Classic;
+
+    /// <summary>지금 스킨의 밝은 종이·어두운 종이</summary>
+    public static Pal Light => Theme.Skin switch { SkinKind.Clean => CleanLight, SkinKind.Tiles => TilesLight, _ => ClassicLight };
+    public static Pal DarkPal => Theme.Skin switch { SkinKind.Clean => CleanDark, SkinKind.Tiles => TilesDark, _ => ClassicDark };
+
+    // 정돈(B): 흰 종이, 칸은 칠하지 않고 주마다 가는 선
+    private static readonly Pal CleanLight = new(false,
+        Theme.Hex("#FFFFFF"), Theme.Hex("#FFFFFF"), Theme.Hex("#191F28"), Theme.Hex("#6B7684"), Theme.Hex("#B0B8C1"), Theme.Hex("#EBEDF0"),
+        Theme.Hex("#4F6BED"), Theme.Hex("#EEF1FE"), Theme.Hex("#F04452"), Theme.Hex("#3D7BF0"), Theme.Hex("#E8890C"), Theme.Hex("#20A974"),
+        Theme.Hex("#F7F8FA"), Color.FromArgb(0, 255, 255, 255), Color.FromArgb(0, 255, 255, 255)) { Kind = SkinKind.Clean };
+    private static readonly Pal CleanDark = new(true,
+        Theme.Hex("#1B1D22"), Theme.Hex("#1B1D22"), Theme.Hex("#ECEEF1"), Theme.Hex("#9AA1AB"), Theme.Hex("#5D646E"), Theme.Hex("#2C3038"),
+        Theme.Hex("#8096FF"), Theme.Hex("#2C3459"), Theme.Hex("#FF6B73"), Theme.Hex("#7EA6FF"), Theme.Hex("#FFB547"), Theme.Hex("#3BD39A"),
+        Theme.Hex("#23262C"), Color.FromArgb(0, 0, 0, 0), Color.FromArgb(0, 0, 0, 0)) { Kind = SkinKind.Clean };
+    // 칸(C): 흰 종이 + 옅은 회색 칸 하나로
+    private static readonly Pal TilesLight = CleanLight with { Tile = Theme.Hex("#F4F5F7"), Kind = SkinKind.Tiles };
+    private static readonly Pal TilesDark = CleanDark with { Tile = Theme.Hex("#25282E"), Kind = SkinKind.Tiles };
+
+    // 처음 모양(A): 베이지 종이 + 칸마다 색
+    private static readonly Pal ClassicLight = new(false,
         Theme.Hex("#FFFCF6"), Theme.Hex("#F6F2EA"), Theme.Hex("#2A2C33"), Theme.Hex("#878B95"), Theme.Hex("#B8BBC3"), Theme.Hex("#ECE6DC"),
         Theme.Hex("#4F6BED"), Theme.Hex("#E9EDFF"), Theme.Hex("#EE5A5F"), Theme.Hex("#4677E6"), Theme.Hex("#F29A0B"), Theme.Hex("#20A974"),
         Theme.Hex("#FFFFFF"), Theme.Hex("#FFFFFF"), Theme.Hex("#E8E2D8"));
 
-    public static readonly Pal DarkPal = new(true,
+    private static readonly Pal ClassicDark = new(true,
         Theme.Hex("#22242A"), Theme.Hex("#2C2F36"), Theme.Hex("#F0F1F4"), Theme.Hex("#A1A7B2"), Theme.Hex("#6E7480"), Theme.Hex("#363942"),
         Theme.Hex("#8096FF"), Theme.Hex("#343C66"), Theme.Hex("#FF7B80"), Theme.Hex("#8CAEFF"), Theme.Hex("#FFB547"), Theme.Hex("#3BD39A"),
         Theme.Hex("#2A2D34"), Theme.Hex("#30333B"), Theme.Hex("#3D414B"));
@@ -27,31 +52,87 @@ internal static class Theme
     private static readonly Dictionary<uint, SolidColorBrush> BrushCache = new();
 
     // 창(편집·설정)에 쓰는 밝은 색
-    public static readonly Color Accent = Hex("#4F6BED");
-    public static readonly Color AccentDeep = Hex("#3D57D6");
-    public static readonly Color AccentSoft = Hex("#ECEFFE");
-    public static readonly Color Ink = Hex("#2A2C33");
-    public static readonly Color Sub = Hex("#868B95");
-    public static readonly Color Faint = Hex("#B5B8C0");
-    public static readonly Color Line = Hex("#ECE6DC");
-    public static readonly Color LineStrong = Hex("#E2DBCF");
-    public static readonly Color Surface = Hex("#FFFFFF");
-    public static readonly Color Back = Hex("#F7F4EE");
-    public static readonly Color Hover = Hex("#F4F0E9");
-    public static readonly Color Holiday = Hex("#EE5A5F");
-    public static readonly Color DangerSoft = Hex("#FDECEC");
-    public static readonly Color Saturday = Hex("#4677E6");
-    public static readonly Color Warn = Hex("#F29A0B");
-    public static readonly Color WarnSoft = Hex("#FFF4DE");
-    public static readonly Color Ok = Hex("#20A974");
-    public static readonly Color OkSoft = Hex("#E3F6EE");
-    public static readonly Color Feather = Hex("#FFC43D");
-    public static readonly Color FeatherSoft = Hex("#FFF6D9");
+    public static Color Accent { get; private set; } = Hex("#4F6BED");
+    public static Color AccentDeep { get; private set; } = Hex("#3D57D6");
+    public static Color AccentSoft { get; private set; } = Hex("#ECEFFE");
+    public static Color Ink { get; private set; } = Hex("#2A2C33");
+    public static Color Sub { get; private set; } = Hex("#868B95");
+    public static Color Faint { get; private set; } = Hex("#B5B8C0");
+    public static Color Line { get; private set; } = Hex("#ECE6DC");
+    public static Color LineStrong { get; private set; } = Hex("#E2DBCF");
+    public static Color Surface { get; private set; } = Hex("#FFFFFF");
+    public static Color Back { get; private set; } = Hex("#F7F4EE");
+    public static Color Hover { get; private set; } = Hex("#F4F0E9");
+    public static Color Holiday { get; private set; } = Hex("#EE5A5F");
+    public static Color DangerSoft { get; private set; } = Hex("#FDECEC");
+    public static Color Saturday { get; private set; } = Hex("#4677E6");
+    public static Color Warn { get; private set; } = Hex("#F29A0B");
+    public static Color WarnSoft { get; private set; } = Hex("#FFF4DE");
+    public static Color Ok { get; private set; } = Hex("#20A974");
+    public static Color OkSoft { get; private set; } = Hex("#E3F6EE");
+    public static Color Feather { get; private set; } = Hex("#FFC43D");
+    public static Color FeatherSoft { get; private set; } = Hex("#FFF6D9");
+
+    /// <summary>설정 묶음 칸 바탕 (처음 모양은 살짝 따뜻한 흰색)</summary>
+    public static Color GroupBack { get; private set; } = Hex("#FFFDF9");
+
+    /// <summary>지금 스킨 — 처음 모양 · 정돈 · 칸</summary>
+    public static SkinKind Skin { get; private set; } = SkinKind.Classic;
+    public static bool Modern => Skin != SkinKind.Classic;
+
+    public static SkinKind ParseSkin(string? key) => key switch { "classic" => SkinKind.Classic, "tiles" => SkinKind.Tiles, _ => SkinKind.Clean };
+    public static string SkinKey(SkinKind k) => k switch { SkinKind.Classic => "classic", SkinKind.Tiles => "tiles", _ => "clean" };
+
+    // 처음 모양의 베이지 계열 → 새 스킨의 차분한 회색 계열 (모양 사전 XAML 글에도 같은 표로 바꿔 넣음)
+    private static readonly (string Classic, string Modern)[] SkinSwap =
+    {
+        ("#2A2C33", "#191F28"), ("#868B95", "#6B7684"), ("#B5B8C0", "#B0B8C1"), ("#ECE6DC", "#EBEDF0"), ("#E2DBCF", "#E1E4E8"),
+        ("#F7F4EE", "#F5F6F8"), ("#F4F0E9", "#F2F4F6"), ("#CFC7BA", "#C9CED4"), ("#E8E2D8", "#E5E8EB"), ("#CFC8BC", "#CDD1D6"),
+        ("#DDD7CC", "#DFE2E6"), ("#D7D0C4", "#D5D9DE"), ("#9A9EA7", "#8B95A1"), ("#33353D", "#333D4B"), ("#FFFDF9", "#FFFFFF"),
+    };
+
+    private static ResourceDictionary? _styles;
+
+    /// <summary>스킨 바꾸기 — 창 색과 기본 모양(단추·입력칸 등)을 다시 만듦. 이미 떠 있는 창은 새로 열어야 바뀜</summary>
+    public static void ApplySkin(SkinKind k)
+    {
+        Skin = k;
+        string C(string classic) => k == SkinKind.Classic ? classic : SkinSwap.First(x => x.Classic == classic).Modern;
+        Ink = Hex(C("#2A2C33"));
+        Sub = Hex(C("#868B95"));
+        Faint = Hex(C("#B5B8C0"));
+        Line = Hex(C("#ECE6DC"));
+        LineStrong = Hex(C("#E2DBCF"));
+        Back = Hex(C("#F7F4EE"));
+        Hover = Hex(C("#F4F0E9"));
+        GroupBack = Hex(C("#FFFDF9"));
+        AccentSoft = Hex(k == SkinKind.Classic ? "#ECEFFE" : "#EEF1FE");
+        Holiday = Hex(k == SkinKind.Classic ? "#EE5A5F" : "#F04452");
+        Saturday = Hex(k == SkinKind.Classic ? "#4677E6" : "#3D7BF0");
+        var app = Application.Current;
+        if (app == null) return;
+        try
+        {
+            var xaml = StylesXaml;
+            if (k != SkinKind.Classic)
+                foreach (var (a, b) in SkinSwap) xaml = xaml.Replace(a, b, StringComparison.OrdinalIgnoreCase);
+            var dict = (ResourceDictionary)XamlReader.Parse(xaml);
+            if (_styles != null) app.Resources.MergedDictionaries.Remove(_styles);
+            app.Resources.MergedDictionaries.Add(dict);
+            _styles = dict;
+            StyleError = null;
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.Log("styles: " + ex.Message);
+            StyleError = ex.Message;
+        }
+    }
 
     public static FontFamily Body { get; private set; } = new("Malgun Gothic");
     public static FontFamily Title { get; private set; } = new("Malgun Gothic");
 
-    public static void Init()
+    public static void Init(string? skin = null)
     {
         var fontsDir = Path.Combine(AppContext.BaseDirectory, "fonts") + Path.DirectorySeparatorChar;
         var baseUri = new Uri(fontsDir);
@@ -70,16 +151,7 @@ internal static class Theme
         var app = Application.Current;
         app.Resources["BodyFont"] = Body;
         app.Resources["TitleFont"] = Title;
-        try
-        {
-            var dict = (ResourceDictionary)XamlReader.Parse(StylesXaml);
-            app.Resources.MergedDictionaries.Add(dict);
-        }
-        catch (Exception ex)
-        {
-            Diagnostics.Log("styles: " + ex.Message);
-            StyleError = ex.Message;
-        }
+        ApplySkin(ParseSkin(skin));
     }
 
     /// <summary>모양 사전 읽기 실패 내용 (화면 점검에서 확인)</summary>

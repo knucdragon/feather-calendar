@@ -169,7 +169,7 @@ internal sealed class AppHost
 
     public void Start(bool showToday)
     {
-        Theme.Init();
+        Theme.Init(Settings.Skin);
         Calendar = new CalendarWindow(this);
         Calendar.Show();
         Calendar.Place();
@@ -366,6 +366,24 @@ internal sealed class AppHost
         if (Calendar == null) return;
         Calendar.Show();
         Calendar.GoToday();
+    }
+
+    /// <summary>스킨 바꾸기 — 색·모양을 다시 만들고 달력을 새로 그림 (설정 창은 부른 쪽이 다시 엶)</summary>
+    public void SetSkin(string key)
+    {
+        if (Settings.Skin == key) return;
+        Settings.Skin = key;
+        SaveSettings();
+        Theme.ApplySkin(Theme.ParseSkin(key));
+        if (Calendar != null)
+        {
+            var old = Calendar;
+            Calendar = new CalendarWindow(this);
+            Calendar.Show();
+            Calendar.Place();
+            old.Close();
+        }
+        _tray?.Rebuild();
     }
 
     public void ToggleMode()

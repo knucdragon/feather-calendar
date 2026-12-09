@@ -77,6 +77,8 @@ public sealed class DeviceSettings
     public double MiniWidth { get; set; } = 340;
     /// <summary>칸 배경 진하기 0~100 (0이면 빈 곳 클릭이 바탕화면으로 감)</summary>
     public int CellOpacity { get; set; } = 18;
+    /// <summary>스킨: clean(정돈 — 선만) · tiles(칸 — 옅은 회색 칸) · classic(처음 모양 — 베이지 칸). 기본은 정돈</summary>
+    public string Skin { get; set; } = "clean";
     /// <summary>달력 종이 진하기 20~100 (낮을수록 바탕화면이 비침)</summary>
     public int CardOpacity { get; set; } = 92;
     public double FontScale { get; set; } = 1.0;
