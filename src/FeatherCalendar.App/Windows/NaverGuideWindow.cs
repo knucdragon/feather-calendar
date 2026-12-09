@@ -91,13 +91,20 @@ internal sealed class NaverConnectForm
         catch { return null; } // 다른 프로그램이 클립보드를 쥐고 있을 때
     }
 
+    /// <summary>클립보드에 애플리케이션 비밀번호처럼 생긴 글이 있으면 그 글 (없으면 null)</summary>
+    public static string? Candidate(string? id = null)
+    {
+        var c = Clean(ClipboardText());
+        bool looks = c.Length > 0 && Shape.IsMatch(c) && c.Any(char.IsLetter) && !string.Equals(c, Clean(id), StringComparison.OrdinalIgnoreCase);
+        return looks ? c : null;
+    }
+
     /// <summary>클립보드에 비밀번호처럼 생긴 글이 있으면 [붙여넣기] 띠를 보여 줌</summary>
     public bool CheckClipboard()
     {
         if (_busy || _pw.Password.Length > 0) return false;
-        var c = Clean(ClipboardText());
-        bool looks = c.Length > 0 && Shape.IsMatch(c) && c.Any(char.IsLetter) && !string.Equals(c, Clean(_id.Text), StringComparison.OrdinalIgnoreCase);
-        _clipCandidate = looks && c != _clipDismissed ? c : null;
+        var c = Candidate(_id.Text);
+        _clipCandidate = c != null && c != _clipDismissed ? c : null;
         _clipNotice.Visibility = _clipCandidate != null ? Visibility.Visible : Visibility.Collapsed;
         return _clipCandidate != null;
     }
@@ -184,6 +191,8 @@ internal sealed class NaverGuideWindow : FeatherWindow
     private double _elapsed;
     private bool _playing = true;
     private bool _done;
+    private FrameworkElement? _finalStage;
+    private readonly string? _clipAtOpen; // 창을 열 때 이미 클립보드에 있던 글 (이것으로는 마지막 장면으로 건너뛰지 않음)
 
     private sealed record Scene(string Title, string Desc, Func<Art>? Draw, double Seconds);
 
@@ -207,6 +216,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
     {
         _host = host;
         _form = new NaverConnectForm(host, this, presetId);
+        _clipAtOpen = NaverConnectForm.Candidate();
         _form.Connected += (acc, cleared) => ShowDone(acc, cleared);
         _scenes = new List<Scene>
         {
@@ -284,8 +294,8 @@ internal sealed class NaverGuideWindow : FeatherWindow
         _timer.Tick += (_, _) => Tick();
         Activated += (_, _) =>
         {
-            // 네이버에서 비밀번호를 복사하고 돌아왔으면 바로 마지막 장면으로
-            if (!_done && _index < _scenes.Count - 1 && _form.CheckClipboard()) { Pause(); Go(_scenes.Count - 1); }
+            // 네이버에서 비밀번호를 새로 복사하고 돌아왔으면 바로 마지막 장면으로
+            if (!_done && _index < _scenes.Count - 1 && NaverConnectForm.Candidate() is string c && c != _clipAtOpen) { Pause(); Go(_scenes.Count - 1); }
             UpdatePlayState();
         };
         Deactivated += (_, _) => UpdatePlayState();
@@ -359,9 +369,16 @@ internal sealed class NaverGuideWindow : FeatherWindow
         {
             var art = s.Draw();
             art.Decorate();
+            _stage.Height = Art.H + 2;
             _stage.Child = art.C;
         }
-        else _stage.Child = FinalStage();
+        else
+        {
+            // 연결 칸은 한 번만 만들어 다시 씀 (쓰던 글 그대로)
+            _stage.Height = double.NaN;
+            _stage.MinHeight = Art.H + 2;
+            _stage.Child = _finalStage ??= FinalStage();
+        }
         _prev.IsEnabled = i > 0;
         _next.Visibility = i < _scenes.Count - 1 ? Visibility.Visible : Visibility.Collapsed;
         if (i == _scenes.Count - 1) Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(_form.FocusFirst));
@@ -431,6 +448,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
         var v = U.V(Emo.Img(Emo.MascotHappy, 120), buttons);
         v.HorizontalAlignment = HorizontalAlignment.Center;
         v.VerticalAlignment = VerticalAlignment.Center;
+        _stage.Height = Art.H + 2;
         _stage.Child = v;
         _dots.Children.Clear();
         _prev.Visibility = _next.Visibility = Visibility.Collapsed;

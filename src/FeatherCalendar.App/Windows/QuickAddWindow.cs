@@ -166,7 +166,7 @@ internal sealed class QuickAddWindow : Window
             if (e.Key != Key.Escape) return;
             e.Handled = true;
             if (_target.IsDropDownOpen) _target.IsDropDownOpen = false;
-            if (_target2.IsDropDownOpen) _target2.IsDropDownOpen = false;
+            else if (_target2.IsDropDownOpen) _target2.IsDropDownOpen = false;
             else SafeClose();
         };
         Deactivated += (_, _) => { if (IsLoaded && !_committing && !_target.IsDropDownOpen && !_target2.IsDropDownOpen) SafeClose(); };

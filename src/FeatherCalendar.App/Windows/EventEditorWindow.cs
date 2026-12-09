@@ -283,9 +283,9 @@ internal sealed class EventEditorWindow : FeatherWindow
         rr.Children.Add(remCol);
         var rrBox = U.V(rr, _repeatInfo, _untilRow);
         if (google?.RecurringEventId != null) rrBox.Children.Add(U.Hint($"{_svc} 반복 일정은 이 날 일정만 바뀌어요"));
+        else if (_occurrence != null) rrBox.Children.Add(U.Hint("저장할 때 이 날만 바꿀지, 반복 전체를 바꿀지 물어봐요"));
         if (google != null && host.TwinOf(google) != null)
             rrBox.Children.Add(U.Hint(_svc == "구글" ? "네이버 캘린더에도 함께 넣은 일정이에요 — 고치거나 지우면 양쪽이 같이 바뀌어요" : "구글 캘린더에도 함께 넣은 일정이에요 — 고치거나 지우면 양쪽이 같이 바뀌어요"));
-        else if (_occurrence != null) rrBox.Children.Add(U.Hint("저장할 때 이 날만 바꿀지, 반복 전체를 바꿀지 물어봐요"));
         if (_initialReminders.Count > 1)
             rrBox.Children.Add(U.Hint($"알림 {_initialReminders.Count}개 ({string.Join(", ", _initialReminders.OrderByDescending(x => x).Select(ReminderLabel))}) — 바꾸지 않으면 그대로 둬요"));
         root.Children.Add(U.Card(rrBox));

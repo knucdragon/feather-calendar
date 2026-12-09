@@ -56,7 +56,8 @@ internal sealed class AppHost
         Google.Changed += () => Dispatcher.BeginInvoke(new Action(ScheduleRefresh));
         Google.Problem += msg => Dispatcher.BeginInvoke(new Action(() =>
         {
-            bool naver = msg.Contains("@naver.com", StringComparison.Ordinal) || msg.Contains("네이버", StringComparison.Ordinal);
+            // 네이버 쪽 문제 글에는 늘 '네이버'가 들어 있음 (구글 계정 주소가 …@naver.com일 수도 있어 주소로는 가르지 않음)
+            bool naver = msg.Contains("네이버", StringComparison.Ordinal);
             Toast(naver ? "네이버 캘린더 문제" : "구글 캘린더 문제", msg, () => OpenSettings(naver ? "naver" : "google"));
         }));
         // 구글이 새 일정을 받지 않으면 내용을 잃지 않게 '내 일정'으로 보관
