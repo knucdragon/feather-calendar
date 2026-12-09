@@ -212,7 +212,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
 
     internal int SceneCount => _scenes.Count;
 
-    private NaverGuideWindow(AppHost host, string? presetId) : base("네이버 캘린더 연결 안내", 680, 720, Emo.Point)
+    private NaverGuideWindow(AppHost host, string? presetId) : base("네이버 캘린더 연결 안내", 680, 668, Emo.Point)
     {
         _host = host;
         _form = new NaverConnectForm(host, this, presetId);
@@ -347,7 +347,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
         var s = _scenes[_index];
         bool last = s.Seconds <= 0;
         _play.Content = _playing && !last ? "멈추기" : "저절로 넘기기";
-        _play.Visibility = _done ? Visibility.Hidden : Visibility.Visible;
+        _play.Visibility = _done || last ? Visibility.Hidden : Visibility.Visible;
         _playState.Text = _done || last ? "" : !_playing ? "[다음]을 눌러 넘겨요"
             : !IsActive ? "다른 창에 다녀오는 동안 기다려요"
             : _stage.IsMouseOver ? "그림을 보는 동안 기다려요"
@@ -419,6 +419,7 @@ internal sealed class NaverGuideWindow : FeatherWindow
     {
         var card = U.Card(_form.View, 18);
         card.Background = Theme.Brush("#FFFDF9");
+        card.VerticalAlignment = VerticalAlignment.Top;
         var mascot = Emo.Img(Emo.MascotCheer, 92);
         mascot.VerticalAlignment = VerticalAlignment.Bottom;
         mascot.Margin = new Thickness(16, 0, 0, 0);
@@ -583,9 +584,9 @@ internal sealed class NaverGuideWindow : FeatherWindow
         a.Text(176, 182, "휴대폰이 없을 때 쓰는 코드", 11.5, Sub);
         a.Box(160, 212, 424, 100, "#FFFFFF", "#D9DCE1", 10);
         a.Text(176, 224, "애플리케이션 비밀번호 생성", 14, Ink, true);
-        a.Target = new Rect(168, 218, 214, 30);
-        a.Text(176, 252, "아웃룩·캘린더 앱처럼 바깥 프로그램에 쓰는 비밀번호", 11.5, Sub);
-        a.Text(520, 272, "▼ 아래로", 12, "#B5B8C0");
+        a.Target = new Rect(168, 219, 214, 28);
+        a.Text(176, 270, "아웃룩·캘린더 앱처럼 바깥 프로그램에 쓰는 비밀번호", 11.5, Sub);
+        a.Text(520, 290, "▼ 아래로", 12, "#B5B8C0");
         a.Call = "여기까지 내려요";
         a.Right = true;
         return a;
