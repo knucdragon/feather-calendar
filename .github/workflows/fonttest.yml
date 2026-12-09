@@ -1,0 +1,53 @@
+name: 글자 선명도 비교
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "tools/FontTest/**", ".github/workflows/fonttest.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fonttest:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: ClearType 켜기 (보통 PC처럼)
+        shell: pwsh
+        run: |
+          Add-Type -Namespace W -Name S -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(int a, int p, System.IntPtr v, int f);'
+          [W.S]::SystemParametersInfo(0x004B, 1, [IntPtr]::Zero, 3) | Out-Null   # 글꼴 다듬기 켬
+          [W.S]::SystemParametersInfo(0x200B, 0, [IntPtr]2, 3) | Out-Null        # ClearType
+          Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name FontSmoothing -Value 2
+          Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name FontSmoothingType -Value 2 -Type DWord
+
+      - name: 빌드·실행
+        shell: pwsh
+        run: |
+          dotnet publish tools/FontTest/FontTest.csproj -c Release -o ft
+          $out = "$PWD\fontout"
+          $p = Start-Process -FilePath ft\FontTest.exe -ArgumentList "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill() }
+          Get-Content "$out\fonttest.log" -Encoding utf8 -ErrorAction SilentlyContinue
+
+      - name: 결과를 fonttest 브랜치에 올림
+        shell: pwsh
+        run: |
+          if (-not (Test-Path fontout)) { exit 0 }
+          Set-Location fontout
+          git init -q -b fonttest
+          git config user.name "Featherx"
+          git config user.email "featherx-bot@users.noreply.github.com"
+          git add . ; git commit -qm "글자 선명도 비교"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fonttest
