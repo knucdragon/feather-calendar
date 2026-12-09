@@ -85,7 +85,7 @@ public sealed class DeviceSettings
     public bool ShowLunar { get; set; } = true;
     /// <summary>음력을 날마다 보이기 (끄면 초하루·보름만)</summary>
     public bool LunarEveryDay { get; set; }
-    public bool ShowWeekNumbers { get; set; } = true;
+    public bool ShowWeekNumbers { get; set; } // 처음엔 끔 (칸이 덜 복잡하게) — 설정 › 화면에서 켬
     public bool WeekStartsMonday { get; set; }
     public bool AvoidIcons { get; set; } = true;
     public TextTheme TextTheme { get; set; } = TextTheme.Auto;

@@ -710,7 +710,7 @@ internal sealed class CalendarWindow : Window
             : d.DayOfWeek == DayOfWeek.Saturday ? Theme.Mix(_pal.Tile, _pal.Saturday, _pal.Dark ? 0.06 : 0.035)
             : _pal.Tile;
         bool clean = _pal.Kind == SkinKind.Clean;
-        Brush bg = hl != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(hl)), _pal.Dark ? 0.40 : _pal.Modern ? 0.5 : 0.62))
+        Brush bg = hl != null ? B(Theme.Mix(_pal.Paper, Theme.Hex(Palette.HighlighterHex(hl)), _pal.Dark ? (_pal.Modern ? 0.32 : 0.40) : _pal.Modern ? 0.4 : 0.62))
             : isToday ? B(_pal.AccentSoft, Math.Max(clean ? 0.7 : 0.85, Op))
             : clean ? Brushes.Transparent
             : B(tile, other ? Op * 0.4 : Math.Max(0.35, Op * 0.95));
@@ -860,8 +860,10 @@ internal sealed class CalendarWindow : Window
             bool hl = e.Highlight != null;
             if (!modern) AddIcons(row, size, warn ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
             else AddIcons(row, size * 0.9, e.Pending ? Emo.Hourglass : null);
-            if (!e.AllDay) text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.92 });
+            var timeRun = new Run((modern && compact ? " " : "") + e.TimeOn(day) + (modern && compact ? "" : " ")) { Foreground = hl ? Theme.Brush("#5B606B") : sub, FontSize = size * 0.9 };
+            if (!e.AllDay && !(modern && compact)) text.Inlines.Add(timeRun);
             text.Inlines.Add(new Run(e.Title) { Foreground = hl ? Theme.Brush(Theme.Ink) : ink, FontWeight = FontWeights.Medium });
+            if (!e.AllDay && modern && compact) text.Inlines.Add(timeRun); // 좁은 달 칸: 제목 먼저
             row.Children.Add(text);
             line = new Border
             {
@@ -880,8 +882,17 @@ internal sealed class CalendarWindow : Window
             row.Children.Add(dot);
             if (!modern) AddIcons(row, size, warn ? Emo.Warn : null, e.IsDeadline ? Emo.Alarm : null, e.Pending ? Emo.Hourglass : null);
             else AddIcons(row, size * 0.9, e.Pending ? Emo.Hourglass : null);
-            text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = sub, FontSize = size * (modern ? 0.88 : 0.92) });
-            text.Inlines.Add(new Run(e.Title) { Foreground = ink, FontWeight = modern ? FontWeights.Medium : FontWeights.Normal });
+            if (modern && compact)
+            {
+                // 좁은 달 칸: 제목을 먼저, 시각은 뒤에 옅게 (잘려도 무슨 일정인지 보이게)
+                text.Inlines.Add(new Run(e.Title) { Foreground = ink });
+                text.Inlines.Add(new Run(" " + e.TimeOn(day)) { Foreground = sub, FontSize = size * 0.86 });
+            }
+            else
+            {
+                text.Inlines.Add(new Run(e.TimeOn(day) + " ") { Foreground = sub, FontSize = size * (modern ? 0.88 : 0.92) });
+                text.Inlines.Add(new Run(e.Title) { Foreground = ink });
+            }
             row.Children.Add(text);
             line = row;
         }
