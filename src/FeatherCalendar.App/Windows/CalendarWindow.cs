@@ -579,6 +579,62 @@ internal sealed class CalendarWindow : Window
 
     private void ShowMoreMenu(UIElement target) => Popover.Show(target, BuildMoreMenu(), PlacementMode.Bottom);
 
+    private System.Windows.Threading.DispatcherTimer? _opTimer;
+
+    /// <summary>
+    /// 투명도 바로 바꾸기 — 끌면 달력이 바로 따라 바뀜 (종이만 비치고 글자는 그대로).
+    /// 달력을 다시 그려도 사라지지 않게 창 자체에 붙여 띄움
+    /// </summary>
+    public void ShowOpacityPanel() => Popover.Show(this, BuildOpacityPanel(), PlacementMode.Relative,
+        Math.Max(0, ActualWidth - 330), Mode == WidgetMode.Big ? 76 : 60);
+
+    /// <summary>투명도 판 내용 (화면 점검에서도 씀)</summary>
+    public StackPanel BuildOpacityPanel()
+    {
+        var s = _host.Settings;
+        int Now() => 100 - Math.Clamp(s.CardOpacity, 20, 100);
+        var value = new TextBlock { Text = $"{Now()}%", FontSize = 15, FontWeight = FontWeights.Bold, Foreground = Theme.Brush(Theme.AccentDeep), VerticalAlignment = VerticalAlignment.Center };
+        var head = new DockPanel { Margin = new Thickness(4, 2, 4, 8) };
+        DockPanel.SetDock(value, Dock.Right);
+        head.Children.Add(value);
+        head.Children.Add(Emo.With(Emo.Eye, "투명도", 18, 14, FontWeights.SemiBold));
+        var slider = new Slider { Minimum = 0, Maximum = 80, Value = Now(), TickFrequency = 5, IsSnapToTickEnabled = true, Margin = new Thickness(4, 0, 4, 0) };
+        slider.ValueChanged += (_, _) =>
+        {
+            s.CardOpacity = 100 - (int)slider.Value;
+            value.Text = $"{(int)slider.Value}%";
+            // 끄는 동안은 잠깐 모아서 한 번만 다시 그림 (가볍게)
+            _opTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(90) };
+            _opTimer.Stop();
+            _opTimer.Tick -= OpTick;
+            _opTimer.Tick += OpTick;
+            _opTimer.Start();
+        };
+        // 자주 쓰는 값 바로 고르기
+        var presets = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var (label, v) in new[] { ("또렷하게 0%", 0), ("살짝 15%", 15), ("반쯤 40%", 40), ("많이 65%", 65) })
+        {
+            var b = U.Btn(label, () => slider.Value = v, "GhostPill");
+            b.FontSize = 12;
+            b.Padding = new Thickness(9, 4, 9, 4);
+            b.Margin = new Thickness(0, 0, 5, 0);
+            presets.Children.Add(b);
+        }
+        var note = new TextBlock
+        {
+            Text = "높을수록 바탕화면이 비쳐요. 종이만 비치고 글자는 그대로예요 · 0%면 글자가 가장 또렷해요",
+            FontSize = 11.5, Foreground = Theme.Brush(Theme.Sub), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 10, 4, 2), MaxWidth = 280,
+        };
+        return new StackPanel { Width = 300, Children = { head, slider, presets, note } };
+    }
+
+    private void OpTick(object? sender, EventArgs e)
+    {
+        _opTimer?.Stop();
+        _host.SaveSettings();
+        Render();
+    }
+
     /// <summary>⋯ 더 보기 메뉴 내용</summary>
     public StackPanel BuildMoreMenu()
     {
@@ -590,6 +646,7 @@ internal sealed class CalendarWindow : Window
             items.Add(Popover.Item(Emo.Monkey, Privacy ? "가림 모드 끄기" : "가림 모드 켜기", () => _host.SetPrivacy(!s.PrivacyOn), keys: s.Hotkeys.Privacy));
         }
         items.Add(Popover.Item(Mode == WidgetMode.Big ? Emo.Phone : Emo.Desktop, Mode == WidgetMode.Big ? "작은 위젯으로 바꾸기" : "큰 달력으로 바꾸기", _host.ToggleMode, keys: s.Hotkeys.ToggleMode));
+        items.Add(Popover.Item(Emo.Eye, $"투명도 바꾸기  ·  지금 {100 - Math.Clamp(s.CardOpacity, 20, 100)}%", ShowOpacityPanel));
         items.Add(Popover.Item(Emo.Clock, "변경 이력·휴지통", () => _host.OpenHistory(0)));
         items.Add(Popover.Sep());
         items.Add(Popover.Item(Emo.Bulb, "쓰는 법·단축키", _host.ShowTips));

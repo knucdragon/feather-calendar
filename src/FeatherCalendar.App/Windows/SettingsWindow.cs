@@ -155,8 +155,14 @@ internal sealed class SettingsWindow : FeatherWindow
         mon.SelectionChanged += (_, _) => { S.Monitor = U.Selected<string>(mon); Changed(); };
         var tt = U.Combo(new List<(string, TextTheme)> { ("자동 (바탕화면에 맞춤)", TextTheme.Auto), ("밝은 종이", TextTheme.Dark), ("어두운 종이", TextTheme.Light) }, S.TextTheme);
         tt.SelectionChanged += (_, _) => { S.TextTheme = U.Selected<TextTheme>(tt); Changed(); };
-        var op = new Slider { Minimum = 20, Maximum = 100, Value = Math.Clamp(S.CardOpacity, 20, 100), TickFrequency = 5, IsSnapToTickEnabled = true };
-        op.ValueChanged += (_, _) => { S.CardOpacity = (int)op.Value; ChangedSoon(); };
+        // 투명도: 0%(불투명) ~ 80% — 저장은 종이 진하기(100 - 투명도)로
+        var op = new Slider { Minimum = 0, Maximum = 80, Value = 100 - Math.Clamp(S.CardOpacity, 20, 100), TickFrequency = 5, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+        var opText = new TextBlock { Text = $"{(int)op.Value}%", Width = 40, TextAlignment = TextAlignment.Right, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Foreground = Theme.Brush(Theme.AccentDeep) };
+        op.ValueChanged += (_, _) => { S.CardOpacity = 100 - (int)op.Value; opText.Text = $"{(int)op.Value}%"; ChangedSoon(); };
+        var opRow = new DockPanel();
+        DockPanel.SetDock(opText, Dock.Right);
+        opRow.Children.Add(opText);
+        opRow.Children.Add(op);
         var fs = new Slider { Minimum = 0.8, Maximum = 1.6, Value = S.FontScale, TickFrequency = 0.05, IsSnapToTickEnabled = true };
         fs.ValueChanged += (_, _) => { S.FontScale = Math.Round(fs.Value, 2); ChangedSoon(); };
         var width = new Slider { Minimum = 0.5, Maximum = 1.0, Value = S.BigWidthRatio, TickFrequency = 0.05, IsSnapToTickEnabled = true };
@@ -166,7 +172,7 @@ internal sealed class SettingsWindow : FeatherWindow
             U.Row("달력 모양", $"큰 달력은 바탕화면 대부분, 작은 위젯은 작은 달력과 목록 · {S.Hotkeys.ToggleMode}", mode, 170),
             U.Row("모니터", null, mon, 230),
             U.Row("색", "자동: 바탕화면이 밝으면 밝은 종이, 어두우면 어두운 종이", tt, 200),
-            U.Row("종이 진하기", "낮을수록 바탕화면이 비쳐요 · 100%면 글자가 가장 또렷해요", op, 220),
+            U.Row("투명도", "높을수록 바탕화면이 비쳐요 (글자는 그대로) · 0%면 글자가 가장 또렷해요 · 달력의 ⋯ 메뉴에서도 바로 바꿀 수 있어요", opRow, 250),
             U.Row("글자 크기", null, fs, 220),
             U.Row("큰 달력 너비", "오른쪽에 붙여서 줄어들어요", width, 220)));
 

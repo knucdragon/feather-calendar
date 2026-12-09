@@ -319,6 +319,7 @@ internal static class Smoke
         var today = DateOnly.FromDateTime(DateTime.Today);
         ok &= SaveLoose(Popover.Card(cal.BuildCellMenu(today)), 300, Path.Combine(outDir, "2b-cell-menu.png"), log);
         ok &= SaveLoose(Popover.Card(cal.BuildMoreMenu()), 290, Path.Combine(outDir, "2c-more-menu.png"), log);
+        ok &= SaveLoose(Popover.Card(cal.BuildOpacityPanel()), 340, Path.Combine(outDir, "2e-opacity.png"), log);
         // 날짜 고르기
         ok &= SaveLoose(Popover.Card(new MiniMonth(today, _ => { })), 300, Path.Combine(outDir, "2d-date-picker.png"), log);
 
